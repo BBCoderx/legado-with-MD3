@@ -394,6 +394,11 @@ data class ReaderPage(
      */
     val contentLeftPx: Float = 0f,
     val contentRightPx: Float = widthPx.toFloat(),
+    /**
+     * 本页排版时的栏数（1 = 单栏/单页，2 = 横屏双页的一整幅）。画布据此决定折页窗口：
+     * 双页时一页位图里并排两栏、书脊在中间，翻页只翻半页；单页时整页就是一页。
+     */
+    val columnCount: Int = 1,
 ) {
     fun elementAt(x: Float, y: Float): ReaderElement? =
         elements.firstOrNull {
@@ -406,6 +411,7 @@ data class ReaderPage(
 
     fun hasSameGeometryAs(other: ReaderPage): Boolean =
         id == other.id &&
+            columnCount == other.columnCount &&
             widthPx == other.widthPx && heightPx == other.heightPx &&
             contentTopPx == other.contentTopPx && contentBottomPx == other.contentBottomPx &&
             scrollExtentPx == other.scrollExtentPx &&

@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.sin
 
 data class CurlPoint(val x: Float, val y: Float) {
     val isFinite: Boolean get() = x.isFinite() && y.isFinite()
@@ -161,6 +162,96 @@ object ReaderCurlTouchPolicy {
     ): Float = when (direction) {
         ReaderTurnDirection.PREVIOUS -> pageHeight
         ReaderTurnDirection.NEXT -> if (sourceY > pageHeight / 2f) pageHeight * .9f else 1f
+    }
+}
+
+/** 折页取材用到的半幅。双栏排版下一"页"是摊开的整幅。 */
+enum class ReaderCurlHalf { LEFT, RIGHT }
+
+/**
+ * 双页折页窗口：把折页限制在真正翻动的那半页里。
+ *
+ * 分页器在 `columnCount = 2` 时把左右两栏排进同一张页位图（见 `ReaderPaginationConfig`），
+ * 一"页"就是摊开的一整幅，书脊在 `pageWidthPx / 2`。旧实现把整幅当成一张纸：自由角锁在
+ * 整幅右缘、触点从整幅最右一路卷到最左，于是横屏双页的"书脊"看起来仍在最左边。
+ *
+ * 真书里翻动的是半张纸，一组的四层是：
+ *
+ * | 图层 | 前进（NEXT） | 后退（PREVIOUS） |
+ * | --- | --- | --- |
+ * | 底层左半 | 本组左页（保持到被纸背盖住） | 上一组左页（随翻起露出） |
+ * | 底层右半 | 下一组右页（随翻起露出） | 本组右页（保持到被纸背盖住） |
+ * | 正面 | 本组右页 | 本组左页 |
+ * | 背面 | 下一组左页 | 上一组右页 |
+ *
+ * 所以窗口原点必须落在书脊（前进）或整幅左缘（后退），折页宽度取 [sheetWidth]：折页卷到
+ * 窗口外侧时，纸片恰好整幅盖住屏幕的另一半，提交换页那一帧底层左半从"本组左页"变成
+ * "下一组左页"时被纸背挡住，不会闪。
+ *
+ * 单栏（`columnCount <= 1`）时 [sheetWidth] 就是整页、所有偏移为 0，换算退化成恒等变换，
+ * 单页行为与改造前完全一致。
+ */
+object ReaderCurlSpreadPolicy {
+    /** 单页：整幅就是一张纸。 */
+    const val SINGLE_COLUMN = 1
+
+    /** 目前排版最多两栏（`ReaderPaginationConfig.columnCount` 的取值上限）。 */
+    const val MAX_COLUMNS = 2
+
+    fun columns(columnCount: Int): Int = columnCount.coerceIn(SINGLE_COLUMN, MAX_COLUMNS)
+
+    fun isSpread(columnCount: Int): Boolean = columns(columnCount) > SINGLE_COLUMN
+
+    /** 真正翻动的那半页宽度；单页时就是整页宽。 */
+    fun sheetWidth(pageWidthPx: Float, columnCount: Int): Float {
+        if (pageWidthPx <= 0f) return 0f
+        return pageWidthPx / columns(columnCount)
+    }
+
+    /** 翻动页正面的取材：前进翻右半，后退翻左半。 */
+    fun turningHalf(direction: ReaderTurnDirection): ReaderCurlHalf =
+        if (direction == ReaderTurnDirection.NEXT) ReaderCurlHalf.RIGHT else ReaderCurlHalf.LEFT
+
+    /** 翻动页背面的取材：前进是下一组的左页，后退是上一组的右页。 */
+    fun backHalf(direction: ReaderTurnDirection): ReaderCurlHalf =
+        if (direction == ReaderTurnDirection.NEXT) ReaderCurlHalf.LEFT else ReaderCurlHalf.RIGHT
+
+    /** 半幅在整幅位图里的左边界；单页时整幅就是唯一那半幅，恒为 0。 */
+    fun halfLeftPx(pageWidthPx: Float, columnCount: Int, half: ReaderCurlHalf): Float {
+        if (pageWidthPx <= 0f) return 0f
+        return if (half == ReaderCurlHalf.RIGHT) {
+            pageWidthPx - sheetWidth(pageWidthPx, columnCount)
+        } else {
+            0f
+        }
+    }
+
+    /** 折页窗口在屏幕上的左边界：前进在书脊，后退在整幅左缘。 */
+    fun sheetLeftPx(
+        pageWidthPx: Float,
+        columnCount: Int,
+        direction: ReaderTurnDirection,
+    ): Float = halfLeftPx(pageWidthPx, columnCount, turningHalf(direction))
+
+    /**
+     * 位图在窗口坐标系里的绘制原点：把目标半幅挪到窗口的 0 处。
+     * 正面取 [turningHalf]，纸背取 [backHalf]。
+     */
+    fun sourceOffsetPx(
+        pageWidthPx: Float,
+        columnCount: Int,
+        half: ReaderCurlHalf,
+    ): Float = -halfLeftPx(pageWidthPx, columnCount, half)
+
+    /**
+     * 纸片抬起程度：0 = 平放（起手与落定两端），1 = 折得最立。
+     *
+     * 只驱动受光与投影，不参与几何——它取 0 的时候阴影自然收干净，不会影响落定对齐。
+     */
+    fun lift(foldX: Float, sheetWidthPx: Float): Float {
+        if (sheetWidthPx <= 0f) return 0f
+        val travel = (1f - foldX / sheetWidthPx).coerceIn(0f, 1f)
+        return sin(PI.toFloat() * travel).coerceIn(0f, 1f)
     }
 }
 

@@ -146,6 +146,7 @@ import io.legado.app.feature.reader.core.transition.ReaderAutoPagePolicy
 import io.legado.app.feature.reader.core.transition.ReaderAutoPageVisualMode
 import io.legado.app.feature.reader.core.transition.ReaderCommittedTurnPolicy
 import io.legado.app.feature.reader.core.transition.ReaderCoverShadowPolicy
+import io.legado.app.feature.reader.core.transition.ReaderCurlSpreadPolicy
 import io.legado.app.feature.reader.core.transition.ReaderCurlTouchPolicy
 import io.legado.app.feature.reader.core.transition.ReaderCurlVisualPolicy
 import io.legado.app.feature.reader.core.transition.ReaderHorizontalDrag
@@ -1711,8 +1712,7 @@ fun ReaderCanvasSurface(
                 redrawSignal = redrawSignal,
                 pages = pages,
                 direction = composedTurnDirection,
-                pageExtentPx = current.widthPx.toFloat(),
-                pageOffsetPx = { displayOffset },
+                columnCount = current.columnCount,
                 touchX = { curlTouchX },
                 touchY = { curlTouchY },
                 cornerY = { curlCornerY },
@@ -2344,8 +2344,8 @@ private fun SimulationPageStack(
     redrawSignal: State<Long>,
     pages: ReaderPageWindow,
     direction: ReaderTurnDirection,
-    pageExtentPx: Float,
-    pageOffsetPx: () -> Float,
+    /** 本页栏数：2 = 横屏/平板双页的一整幅，折页只翻半页、书脊在中间。 */
+    columnCount: Int,
     touchX: () -> Float,
     touchY: () -> Float,
     cornerY: () -> Float,
@@ -2454,64 +2454,103 @@ private fun SimulationPageStack(
             }
         }
         Canvas(Modifier.fillMaxSize()) {
+            // 双页（columnCount = 2）时一"页"是左右两栏摊开的一整幅：折页窗口的原点放在
+            // 书脊（前进）或整幅左缘（后退），翻动的是半张纸。四层取材见
+            // [ReaderCurlSpreadPolicy]：底层仍是本组整幅（本组左页保持可见、右页随纸片
+            // 抬起让位），抬起处露出邻组同侧半页，纸背是邻组另一半。单栏时窗口 = 整页、
+            // 偏移 = 0，下面全部换算退化成恒等变换。
+            val spread = ReaderCurlSpreadPolicy.isSpread(columnCount)
+            val sheetWidth = ReaderCurlSpreadPolicy.sheetWidth(width, columnCount)
+            val sheetLeft = ReaderCurlSpreadPolicy.sheetLeftPx(width, columnCount, direction)
+            // 抬起后露出的半页：前进是下一组右页，后退是上一组左页
+            val revealSrc = ReaderCurlSpreadPolicy.sourceOffsetPx(
+                width, columnCount, ReaderCurlSpreadPolicy.turningHalf(direction),
+            )
+            // 纸背：前进是下一组左页，后退是上一组右页
+            val backSrc = ReaderCurlSpreadPolicy.sourceOffsetPx(
+                width, columnCount, ReaderCurlSpreadPolicy.backHalf(direction),
+            )
+            drawPageSnapshot(baseBitmap, baseLayer, widthPx, heightPx)
+
             val frame = PageCurlGeometry.calculate(
-                width,
+                sheetWidth,
                 height,
-                ReaderCurlTouchPolicy.revealX(direction, touchX(), pageExtentPx, revealProgress()),
+                ReaderCurlTouchPolicy.revealX(
+                    direction,
+                    touchX() - sheetLeft,
+                    sheetWidth,
+                    revealProgress(),
+                ),
                 touchY().coerceIn(.1f, height - .1f),
-                lockedCorner = CurlPoint(width, cornerY()),
+                lockedCorner = CurlPoint(sheetWidth, cornerY()),
             )
             if (frame == null) {
-                // 折页几何退化（返回 null）时只剩底页，新页会整整一帧不见：用便宜的
-                // 水平平移兜底，保持目标页可见，等下一帧有效折页几何再恢复。
-                drawPageSnapshot(revealBitmap, revealLayer, widthPx, heightPx)
-                val baseTranslation = when (direction) {
-                    ReaderTurnDirection.NEXT -> pageOffsetPx()
-                    ReaderTurnDirection.PREVIOUS -> pageOffsetPx() - width
-                }
-                withTransform({ translate(baseTranslation, 0f) }) {
-                    drawPageSnapshot(baseBitmap, baseLayer, widthPx, heightPx)
+                // 折页几何退化（返回 null）时只剩底页，新页会整整一帧不见：把抬起后本该
+                // 露出的那半页直接摆进窗口兜底，等下一帧有效几何再恢复。
+                withTransform({ translate(sheetLeft, 0f) }) {
+                    clipRect(0f, 0f, sheetWidth, height) {
+                        drawPageSnapshot(revealBitmap, revealLayer, widthPx, heightPx, revealSrc)
+                    }
                 }
                 return@Canvas
             }
-            val paths = renderPaths.update(frame, width, height)
-            val path0 = paths.front
-            val pathNext = paths.reveal
-            val pathBack = paths.back
-            // 旧 View 的 `ReadView.dispatchDraw` 先由子 View 画完一整页当前页，
-            // `pageDelegate.onDraw` 再在其上覆盖各个裁剪区域。折页路径由曲线和它的内接
-            // 折线（reveal/back 多边形）围成，两者之间有一圈数像素宽的月牙既不属于
-            // reveal 也不属于 back——旧 View 里它露出的是底下的当前页，所以看不出来。
-            // Compose 画布没有这层底，那块月牙会直接露出画布底色；有背景图时就是
-            // 折页中间一条对不上的异色带（"这页纸没粘住、漏了"）。
-            drawPageSnapshot(baseBitmap, baseLayer, widthPx, heightPx)
-            // 折页下方露出的下一页
-            clipPath(path0) {
-                clipPath(pathNext) {
-                    drawPageSnapshot(revealBitmap, revealLayer, widthPx, heightPx)
-                    drawCurlBackShadow(frame)
+            val paths = renderPaths.update(frame, sheetWidth, height)
+            // 抬起程度只驱动受光与投影，不参与几何：两端取 0，阴影自然收干净。
+            val lift = ReaderCurlSpreadPolicy.lift(frame.start1.x, sheetWidth)
+            if (spread) drawSpreadGutter(width / 2f, height, 1f + .5f * lift)
+
+            withTransform({ translate(sheetLeft, 0f) }) {
+                // ① 纸片抬起后露出的邻组半页：只允许出现在本半页窗口里。
+                clipPath(paths.front) {
+                    clipPath(paths.reveal) {
+                        clipRect(0f, 0f, sheetWidth, height) {
+                            drawPageSnapshot(
+                                revealBitmap, revealLayer, widthPx, heightPx, revealSrc,
+                            )
+                        }
+                        drawCurlBackShadow(frame, sheetWidth, lift)
+                    }
                 }
+                // ② 翻动页背面：邻组的另一半，先水平预翻转、再走折页反射。
+                //    反射（关于竖直折线）∘ 水平翻转 = 平移，所以落定时文字是正的。
+                //    裁剪切在纹理空间（镜像之内）——纸片才能跨过书脊落到屏幕的另一半；
+                //    裁到窗口会把落定帧裁掉，提交换页时底层左半会闪一下。
+                clipPath(paths.front) {
+                    clipPath(paths.back) {
+                        withTransform({ transform(paths.mirror) }) {
+                            clipRect(0f, 0f, sheetWidth, height) {
+                                // 纸背底色：遮住下面的页，让翻起的是一张不透明的纸。
+                                drawRect(background)
+                                if (spread) {
+                                    withTransform({
+                                        scale(-1f, 1f, Offset(sheetWidth / 2f, 0f))
+                                    }) {
+                                        drawPageSnapshot(
+                                            revealBitmap, revealLayer, widthPx, heightPx, backSrc,
+                                        )
+                                    }
+                                } else {
+                                    // 单页沿用旧的"整页镜像"近似，逐帧行为不变。
+                                    drawPageSnapshot(
+                                        baseBitmap, baseLayer, widthPx, heightPx, backSrc,
+                                    )
+                                }
+                            }
+                        }
+                        drawCurlFolderShadow(frame, sheetWidth, lift)
+                        drawCurlBackCurvature(frame, sheetWidth, lift)
+                    }
+                }
+                // ③ 纸边高光（纸张厚度感）+ 正面投影
+                if (lift > 0f) {
+                    drawPath(
+                        paths.front,
+                        Color.White.copy(alpha = .05f * lift),
+                        style = Stroke(width = 1.1f * density),
+                    )
+                }
+                drawCurlFrontShadows(frame, paths, sheetWidth, lift)
             }
-            // 翻起页背面（镜像的当前页）+ 折缝阴影
-            clipPath(path0) { clipPath(pathBack) {
-                // 纸背底色：对照旧 View `drawColor(背景图平均色)`，遮住下面的当前页，
-                // 让翻起的纸片是一张不透明的纸而不是透出正面内容。
-                drawRect(background)
-                // Canvas.drawBitmap() in the View implementation naturally kept sampling
-                // within the screenshot's bounds. A transformed GraphicsLayer otherwise
-                // samples beyond its recorded page surface as opaque black on some devices,
-                // producing a dark wedge between the two sides of a curl. Clip in source
-                // coordinates first so uncovered back-page pixels keep the page background
-                // drawn above, while the complete page content remains mirrored.
-                withTransform({
-                    transform(paths.mirror)
-                    clipRect(0f, 0f, size.width, size.height)
-                }) {
-                    drawPageSnapshot(baseBitmap, baseLayer, widthPx, heightPx)
-                }
-                drawCurlFolderShadow(frame)
-            } }
-            drawCurlFrontShadows(frame, paths)
         }
     }
 }
@@ -2650,15 +2689,18 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPageSnapshot(
     layer: GraphicsLayer,
     widthPx: Int,
     heightPx: Int,
+    dstOffsetX: Float = 0f,
 ) {
     if (image != null) {
         drawImage(
             image = image,
-            dstOffset = IntOffset.Zero,
+            dstOffset = IntOffset(dstOffsetX.roundToInt(), 0),
             dstSize = IntSize(widthPx, heightPx),
         )
     } else {
-        drawLayer(layer)
+        // 折页窗口的平移量在调用方的坐标系里，图层路径同样要平移，否则有位图/无位图
+        // 两条路径会错开半幅。
+        withTransform({ translate(dstOffsetX, 0f) }) { drawLayer(layer) }
     }
 }
 
@@ -2704,9 +2746,13 @@ private fun ReaderTransitionTransforms.forRole(role: PagedLayerRole): ReaderPage
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCurlFrontShadows(
     frame: PageCurlFrame,
     paths: ReaderCurlRenderPaths,
+    pageWidth: Float,
+    lift: Float,
 ) {
+    val dark = Color(ReaderCurlVisualPolicy.frontShadowDarkArgb)
+        .let { it.copy(alpha = it.alpha * shadowStrength(lift)) }
     val curlPath = paths.front
-    val reverse = frame.corner.x == 0f && frame.corner.y == size.height || frame.corner.x == size.width && frame.corner.y == 0f
+    val reverse = frame.corner.x == 0f && frame.corner.y == size.height || frame.corner.x == pageWidth && frame.corner.y == 0f
     // 两条正面阴影共用同一个"折页之外"的裁剪：合成一次裁剪遮罩，别为每条阴影各来一次。
     clipPath(curlPath, ClipOp.Difference) {
         clipPath(paths.frontShadowHorizontal) {
@@ -2720,11 +2766,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCurlFrontShadow
                 drawRect(
                     Brush.horizontalGradient(
                         if (reverse) listOf(
-                            Color(ReaderCurlVisualPolicy.frontShadowDarkArgb),
+                            dark,
                             Color.Transparent
                         ) else listOf(
                             Color.Transparent,
-                            Color(ReaderCurlVisualPolicy.frontShadowDarkArgb)
+                            dark
                         ),
                         left,
                         right
@@ -2732,13 +2778,13 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCurlFrontShadow
                     Offset(
                         left,
                         frame.control1.y - hypot(
-                            size.width.toDouble(),
+                            pageWidth.toDouble(),
                             size.height.toDouble()
                         ).toFloat()
                     ),
                     Size(
                         right - left,
-                        hypot(size.width.toDouble(), size.height.toDouble()).toFloat()
+                        hypot(pageWidth.toDouble(), size.height.toDouble()).toFloat()
                     )
                 )
             }
@@ -2750,7 +2796,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCurlFrontShadow
                 (frame.control2.y - frame.touch.y).toDouble(),
                 (frame.control2.x - frame.touch.x).toDouble()
             ) * 180.0 / PI).toFloat()
-            val diagonal = hypot(size.width.toDouble(), size.height.toDouble()).toFloat()
+            val diagonal = hypot(pageWidth.toDouble(), size.height.toDouble()).toFloat()
             val adjustedY =
                 if (frame.control2.y < 0f) frame.control2.y - size.height else frame.control2.y
             val hmg = hypot(frame.control2.x.toDouble(), adjustedY.toDouble()).toFloat()
@@ -2761,11 +2807,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCurlFrontShadow
                 drawRect(
                     Brush.verticalGradient(
                         if (reverse) listOf(
-                            Color(ReaderCurlVisualPolicy.frontShadowDarkArgb),
+                            dark,
                             Color.Transparent
                         ) else listOf(
                             Color.Transparent,
-                            Color(ReaderCurlVisualPolicy.frontShadowDarkArgb)
+                            dark
                         ),
                         top,
                         bottom
@@ -2848,24 +2894,77 @@ private class ReaderCurlRenderPaths {
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCurlBackShadow(frame: PageCurlFrame) {
-    val reverse = frame.corner.x == 0f && frame.corner.y == size.height || frame.corner.x == size.width && frame.corner.y == 0f
+/** 投影随纸片抬起淡入：起手与落定两端自然收干净，不会在第一帧突然出现。 */
+private fun shadowStrength(lift: Float): Float = .55f + .45f * lift.coerceIn(0f, 1f)
+
+/**
+ * 书脊：双页在整幅中点画一条极淡的竖向折痕渐变，静止与翻页时都提示"这是一本书摊开"。
+ * 单页不会调用它。
+ */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSpreadGutter(
+    centerX: Float,
+    height: Float,
+    strength: Float,
+) {
+    val half = 10f * density
+    val dark = Color.Black.copy(alpha = .06f * strength.coerceAtLeast(0f))
+    drawRect(
+        Brush.horizontalGradient(
+            listOf(Color.Transparent, dark, dark, Color.Transparent),
+            centerX - half,
+            centerX + half,
+        ),
+        Offset(centerX - half, 0f),
+        Size(half * 2f, height),
+    )
+}
+
+/**
+ * 纸背受光衰减：纸片立起来时整面压暗（折缝侧最深），落平回 0。
+ * 只画一层随折叠角旋转的横向渐变，不采样任何位图，成本等于一次 drawRect。
+ */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCurlBackCurvature(
+    frame: PageCurlFrame,
+    pageWidth: Float,
+    lift: Float,
+) {
+    if (lift <= 0f || pageWidth <= 0f) return
+    val dark = Color(ReaderCurlVisualPolicy.folderShadowDarkArgb).copy(alpha = .42f * lift)
+    withTransform({ rotate(frame.degrees, Offset(frame.start1.x, frame.start1.y)) }) {
+        drawRect(
+            Brush.horizontalGradient(
+                listOf(dark, Color.Transparent),
+                frame.start1.x,
+                frame.start1.x + pageWidth,
+            ),
+            Offset(frame.start1.x, frame.start1.y),
+            Size(pageWidth, hypot(pageWidth.toDouble(), size.height.toDouble()).toFloat()),
+        )
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCurlBackShadow(frame: PageCurlFrame, pageWidth: Float, lift: Float) {
+    val dark = Color(ReaderCurlVisualPolicy.backShadowDarkArgb)
+        .let { it.copy(alpha = it.alpha * shadowStrength(lift)) }
+    val reverse = frame.corner.x == 0f && frame.corner.y == size.height || frame.corner.x == pageWidth && frame.corner.y == 0f
     val shadowWidth = frame.touchToCornerDistance / 4f
     val left = if (reverse) frame.start1.x else frame.start1.x - shadowWidth
     val right = if (reverse) frame.start1.x + shadowWidth else frame.start1.x
     if (right <= left) return
     withTransform({ rotate(frame.degrees, Offset(frame.start1.x, frame.start1.y)) }) {
-        drawRect(Brush.horizontalGradient(if (reverse) listOf(Color(ReaderCurlVisualPolicy.backShadowDarkArgb), Color.Transparent) else listOf(Color.Transparent, Color(ReaderCurlVisualPolicy.backShadowDarkArgb)), left, right), Offset(left, frame.start1.y), Size(right - left, hypot(size.width.toDouble(), size.height.toDouble()).toFloat()))
+        drawRect(Brush.horizontalGradient(if (reverse) listOf(dark, Color.Transparent) else listOf(Color.Transparent, dark), left, right), Offset(left, frame.start1.y), Size(right - left, hypot(pageWidth.toDouble(), size.height.toDouble()).toFloat()))
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCurlFolderShadow(frame: PageCurlFrame) {
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCurlFolderShadow(frame: PageCurlFrame, pageWidth: Float, lift: Float) {
+    val dark = Color(ReaderCurlVisualPolicy.folderShadowDarkArgb)
+        .let { it.copy(alpha = it.alpha * shadowStrength(lift)) }
     val width = minOf(abs((frame.start1.x - frame.control1.x) / 2f), abs((frame.start2.y - frame.control2.y) / 2f)).coerceAtLeast(1f)
-    val reverse = frame.corner.x == 0f && frame.corner.y == size.height || frame.corner.x == size.width && frame.corner.y == 0f
+    val reverse = frame.corner.x == 0f && frame.corner.y == size.height || frame.corner.x == pageWidth && frame.corner.y == 0f
     val left = if (reverse) frame.start1.x - 1f else frame.start1.x - width - 1f
     val right = if (reverse) frame.start1.x + width + 1f else frame.start1.x + 1f
     withTransform({ rotate(frame.degrees, Offset(frame.start1.x, frame.start1.y)) }) {
-        drawRect(Brush.horizontalGradient(if (reverse) listOf(Color.Transparent, Color(ReaderCurlVisualPolicy.folderShadowDarkArgb)) else listOf(Color(ReaderCurlVisualPolicy.folderShadowDarkArgb), Color.Transparent), left, right), Offset(left, frame.start1.y), Size(right - left, hypot(size.width.toDouble(), size.height.toDouble()).toFloat()))
+        drawRect(Brush.horizontalGradient(if (reverse) listOf(Color.Transparent, dark) else listOf(dark, Color.Transparent), left, right), Offset(left, frame.start1.y), Size(right - left, hypot(pageWidth.toDouble(), size.height.toDouble()).toFloat()))
     }
 }
 

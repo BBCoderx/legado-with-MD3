@@ -1140,6 +1140,8 @@ internal class ReaderPaginationSession(
             decoration = config.decoration,
             inlineImagesPreserveScrollLine = config.inlineImagesPreserveScrollLine,
             emphasisUnderlineStyle = config.emphasisUnderlineStyle,
+            // 单页/双页是排版属性：像素宽高相同（都是整幅视口）时也要靠它区分窗口。
+            columnCount = config.columnCount,
         )
     }
 }
