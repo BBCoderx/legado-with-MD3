@@ -2546,7 +2546,7 @@ private fun SimulationPageStack(
                     drawPath(
                         paths.front,
                         Color.White.copy(alpha = .05f * lift),
-                        style = Stroke(width = 1.1f * density),
+                        style = Stroke(width = 1.1.dp.toPx()),
                     )
                 }
                 drawCurlFrontShadows(frame, paths, sheetWidth, lift)
