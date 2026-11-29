@@ -167,6 +167,8 @@ data class ReadSheetConfigUiState(
     val paddingBottom: Int = 0,
     val paddingLeft: Int = 0,
     val paddingRight: Int = 0,
+    /** 双页书脊中缝宽（dp）；null = 未设置，沿用「左右边距之和」。 */
+    val spreadGutter: Int? = null,
     val headerPaddingTop: Int = 0,
     val headerPaddingBottom: Int = 0,
     val headerPaddingLeft: Int = 0,
@@ -1820,6 +1822,9 @@ sealed interface ConfigUpdate {
         override val actions = setOf(ConfigUpdateAction.UpdateLayout, ConfigUpdateAction.ReloadContent)
     }
     data class PaddingRight(val value: Int) : ConfigUpdate {
+        override val actions = setOf(ConfigUpdateAction.UpdateLayout, ConfigUpdateAction.ReloadContent)
+    }
+    data class SpreadGutter(val value: Int) : ConfigUpdate {
         override val actions = setOf(ConfigUpdateAction.UpdateLayout, ConfigUpdateAction.ReloadContent)
     }
 

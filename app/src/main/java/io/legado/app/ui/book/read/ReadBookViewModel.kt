@@ -2023,6 +2023,7 @@ class ReadBookViewModel(
         paddingBottom = ReadBookConfig.paddingBottom,
         paddingLeft = ReadBookConfig.paddingLeft,
         paddingRight = ReadBookConfig.paddingRight,
+        spreadGutter = ReadBookConfig.spreadGutter,
         headerPaddingTop = ReadBookConfig.headerPaddingTop,
         headerPaddingBottom = ReadBookConfig.headerPaddingBottom,
         headerPaddingLeft = ReadBookConfig.headerPaddingLeft,

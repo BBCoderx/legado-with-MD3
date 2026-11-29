@@ -377,6 +377,7 @@ class ReadBookStyleConfigRepository(
             ReadStyleIntKey.PaddingBottom -> mutateEffective { it.copy(paddingBottom = value) }
             ReadStyleIntKey.PaddingLeft -> mutateEffective { it.copy(paddingLeft = value) }
             ReadStyleIntKey.PaddingRight -> mutateEffective { it.copy(paddingRight = value) }
+            ReadStyleIntKey.SpreadGutter -> mutateEffective { it.copy(spreadGutter = value) }
             ReadStyleIntKey.HeaderPaddingTop -> mutateEffective { it.copy(headerPaddingTop = value) }
             ReadStyleIntKey.HeaderPaddingBottom ->
                 mutateEffective { it.copy(headerPaddingBottom = value) }

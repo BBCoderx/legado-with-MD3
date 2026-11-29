@@ -469,6 +469,7 @@
     <string name="padding_bottom">Bottom</string>
     <string name="padding_left">Left</string>
     <string name="padding_right">Right</string>
+    <string name="spread_gutter">Spread gutter spacing between the two pages</string>
     <string name="padding_format">Top: %1$d  Bottom: %2$d  Left: %3$d  Right: %4$d</string>
     <string name="body_padding">Body Padding</string>
     <string name="title_padding">Title Padding</string>

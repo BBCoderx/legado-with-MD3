@@ -15,6 +15,7 @@ import io.legado.app.feature.reader.core.layout.ReaderChapterMeasureStyle
 import io.legado.app.feature.reader.core.layout.ReaderImageDimensions
 import io.legado.app.feature.reader.core.layout.ReaderImageLayoutMode
 import io.legado.app.feature.reader.core.layout.ReaderPaginationConfig
+import io.legado.app.feature.reader.core.layout.readerNarrowestColumnContentWidth
 import io.legado.app.feature.reader.core.layout.ReaderPaginationMetrics
 import io.legado.app.feature.reader.core.layout.ReaderPaginationSession
 import io.legado.app.feature.reader.core.layout.ReaderTextAlignment
@@ -268,6 +269,7 @@ object LegacyReaderChapterPaginator {
             chapterIndex = chapter.index,
             chapterTitle = displayTitle,
             columnCount = paginationStyle.columnCount(viewportWidthPx, viewportHeightPx),
+            spreadGutterPx = paginationStyle.spreadGutterPx,
             viewportWidthPx = viewportWidthPx,
             viewportHeightPx = viewportHeightPx,
             paddingLeftPx = (paginationStyle.paddingLeftPx + contentPaddingLeftPx).toFloat(),
@@ -333,11 +335,13 @@ object LegacyReaderChapterPaginator {
                 imageAlignment = imageAlignment,
                 excludeActionImages = paginationStyle.excludeActionImages,
                 localImageDensity = paginationStyle.density,
-                imageAvailableWidthPx = (
-                    viewportWidthPx / paginationStyle.columnCount(viewportWidthPx, viewportHeightPx) -
-                        paginationStyle.paddingLeftPx - paginationStyle.paddingRightPx -
-                        contentPaddingLeftPx - contentPaddingRightPx
-                    ).coerceAtLeast(0).toFloat(),
+                imageAvailableWidthPx = readerNarrowestColumnContentWidth(
+                    columnCount = paginationStyle.columnCount(viewportWidthPx, viewportHeightPx),
+                    viewportWidthPx = viewportWidthPx,
+                    paddingLeftPx = (paginationStyle.paddingLeftPx + contentPaddingLeftPx).toFloat(),
+                    paddingRightPx = (paginationStyle.paddingRightPx + contentPaddingRightPx).toFloat(),
+                    spreadGutterPx = paginationStyle.spreadGutterPx,
+                ),
                 bodyLineHeightPx = paginationStyle.bodyTextHeightPx,
                 bodyBaselineOffsetPx = paginationStyle.bodyBaselineOffsetPx,
                 titleLineHeightPx = paginationStyle.titleTextHeightPx,

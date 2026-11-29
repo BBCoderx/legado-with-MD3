@@ -42,6 +42,11 @@ data class ReaderAndroidPaginationStyle(
      */
     val excludeActionImages: Boolean = false,
     val density: Float = 1f,
+    /**
+     * 双页书脊中缝总宽（px）。`null` = 未设置：沿用旧口径，每栏左右各扣一次左右边距，
+     * 中缝 = 两者之和。见 `ReaderPaginationConfig.spreadGutterPx`。
+     */
+    val spreadGutterPx: Float? = null,
 ) {
     fun columnCount(widthPx: Int, heightPx: Int): Int =
         columnMode.columnCount(widthPx, heightPx, isTablet, isScroll)

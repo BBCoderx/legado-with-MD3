@@ -41,6 +41,7 @@ enum class ReadStyleIntKey {
     PaddingBottom,
     PaddingLeft,
     PaddingRight,
+    SpreadGutter,
     HeaderPaddingTop,
     HeaderPaddingBottom,
     HeaderPaddingLeft,

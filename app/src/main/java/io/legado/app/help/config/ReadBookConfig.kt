@@ -374,6 +374,10 @@ object ReadBookConfig {
     val paddingRight: Int
         get() = config.paddingRight
 
+    /** 双页书脊中缝宽（dp）。null = 未设置，沿用「左右边距之和」的旧口径。 */
+    val spreadGutter: Int?
+        get() = config.spreadGutter
+
     val paddingTop: Int
         get() = config.paddingTop
 
@@ -516,6 +520,7 @@ object ReadBookConfig {
             paddingBottom = shareConfig.paddingBottom,
             paddingLeft = shareConfig.paddingLeft,
             paddingRight = shareConfig.paddingRight,
+            spreadGutter = shareConfig.spreadGutter,
             paddingTop = shareConfig.paddingTop,
             headerPaddingBottom = shareConfig.headerPaddingBottom,
             headerPaddingLeft = shareConfig.headerPaddingLeft,
@@ -640,6 +645,15 @@ object ReadBookConfig {
         val paddingBottom: Int = 6,
         val paddingLeft: Int = 16,
         val paddingRight: Int = 16,
+        /**
+         * 双页书脊中缝宽（dp）。null = 未设置：沿用旧口径，双页两栏各扣一次左右边距，
+         * 中缝 = paddingLeft + paddingRight；≥ 0 时中缝固定为这个宽度、两栏各占一半，
+         * 左右边距只当外侧边距。
+         *
+         * 可空是为了兼容旧 `readConfig.json`：Gson 缺字段填 null，不会把老配置读成 0
+         * （那会把中缝静默压成 0），与 [titleSizeRelative] 同一口径。
+         */
+        val spreadGutter: Int? = null,
         val paddingTop: Int = 6,
         val headerPaddingBottom: Int = 0,
         val headerPaddingLeft: Int = 16,

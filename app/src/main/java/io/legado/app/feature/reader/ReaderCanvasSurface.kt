@@ -2526,7 +2526,8 @@ private fun SimulationPageStack(
                         withTransform({ transform(paths.mirror) }) {
                             clipRect(0f, 0f, sheetWidth, height) {
                                 // 纸背底色：遮住下面的页，让翻起的是一张不透明的纸。
-                                drawRect(background)
+                                // 主题底色可能带透明度（背景图/透明度设置），这里强制不透明。
+                                drawRect(background.copy(alpha = 1f))
                                 if (spread) {
                                     withTransform({
                                         scale(-1f, 1f, Offset(sheetWidth / 2f, 0f))

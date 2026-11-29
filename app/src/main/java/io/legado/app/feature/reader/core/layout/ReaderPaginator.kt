@@ -50,6 +50,12 @@ data class ReaderPaginationConfig(
     /** 卷/空正文章整页只有标题时，标题块在内容区内垂直居中（对照原版空章标题页）。 */
     val titlePageCenterVertical: Boolean = false,
     val columnCount: Int = 1,
+    /**
+     * 双页书脊处的中缝总宽（px）。`null` = 未设置：沿用旧口径，每栏左右各扣一次
+     * [paddingLeftPx] / [paddingRightPx]，中缝 = 两者之和；非空时两栏各扣一半，
+     * 左右外边距仍由那两个字段单独控制。单栏时本字段不生效。见 [readerColumnInsets]。
+     */
+    val spreadGutterPx: Float? = null,
     val lineSpacingMultiplier: Float = 1f,
     val continuousScroll: Boolean = false,
     /**
@@ -75,9 +81,40 @@ data class ReaderPaginationConfig(
     init {
         require(columnCount in 1..2)
     }
-    // Both columns have their own left/right padding, matching the View reader's gutter.
+    // 每栏左右内缩见 readerColumnInsets：未设中缝时两栏各自扣一次左右边距（与旧版逐像素一致）。
     val columnStridePx get() = viewportWidthPx / columnCount
-    val contentWidthPx get() = (columnStridePx - paddingLeftPx - paddingRightPx).coerceAtLeast(0f)
+
+    /** 第 [columnIndex] 栏的左右内缩（px）。 */
+    fun columnInsetsAt(columnIndex: Int): ReaderColumnInsets =
+        readerColumnInsets(columnIndex, columnCount, paddingLeftPx, paddingRightPx, spreadGutterPx)
+
+    /** 第 [columnIndex] 栏的可用内容宽度（px）。 */
+    fun columnContentWidthAt(columnIndex: Int): Float = readerColumnContentWidth(
+        columnIndex = columnIndex,
+        columnCount = columnCount,
+        viewportWidthPx = viewportWidthPx,
+        paddingLeftPx = paddingLeftPx,
+        paddingRightPx = paddingRightPx,
+        spreadGutterPx = spreadGutterPx,
+    )
+
+    /** 第 [columnIndex] 栏的左边起点（px）。 */
+    fun columnLeftAt(columnIndex: Int): Float =
+        columnInsetsAt(columnIndex).leftPx + columnIndex * columnStridePx
+
+    /** 最窄一栏的内容宽度；图片上限用它，保证两栏都放得下。 */
+    val narrowestColumnContentWidthPx: Float
+        get() = readerNarrowestColumnContentWidth(
+            columnCount = columnCount,
+            viewportWidthPx = viewportWidthPx,
+            paddingLeftPx = paddingLeftPx,
+            paddingRightPx = paddingRightPx,
+            spreadGutterPx = spreadGutterPx,
+        )
+
+    /** 单栏口径的内容宽度，多栏请用 [columnContentWidthAt]。 */
+    val contentWidthPx get() = columnContentWidthAt(0)
+
     val contentBottomPx get() = (viewportHeightPx - paddingBottomPx).coerceAtLeast(paddingTopPx)
 }
 
@@ -401,7 +438,10 @@ internal class ReaderPaginationSession(
         }
     }
 
-    private fun columnLeft() = config.paddingLeftPx + columnIndex * config.columnStridePx
+    private fun columnLeft() = config.columnLeftAt(columnIndex)
+
+    /** 当前栏的内容宽度：左右外边距不等或设了中缝时，两栏宽度可能不同。 */
+    private fun columnContentWidth() = config.columnContentWidthAt(columnIndex)
     private fun columnHasContent() = elements.size > columnElementStart
 
     private fun addPageUnderline(underlineElementStart: Int, lineBottom: Float) {
@@ -410,7 +450,7 @@ internal class ReaderPaginationSession(
         val rowElements = elements.subList(underlineElementStart, elements.size)
         val start = if (underline.extendToColumn) columnLeft()
         else rowElements.minOf { it.bounds.left }
-        val end = if (underline.extendToColumn) columnLeft() + config.contentWidthPx
+        val end = if (underline.extendToColumn) columnLeft() + columnContentWidth()
         else rowElements.maxOf { it.bounds.right }
         val y = lineBottom + underline.offsetPx
         elements += ReaderElement.Rule(
@@ -515,7 +555,7 @@ internal class ReaderPaginationSession(
         // 尺寸未知时不能用 1:1 的兜底比例：FULL_WIDTH 会把它放大成整宽方形，
         // 真实位图随后被 fitCenter 内接，留下整块空白（#2522 / #2607）。
         val image = if (sourceBlock.dimensionsKnown) sourceBlock else sourceBlock.copy(
-            intrinsicWidthPx = config.contentWidthPx.coerceAtLeast(1f),
+            intrinsicWidthPx = columnContentWidth().coerceAtLeast(1f),
             intrinsicHeightPx = config.lineHeightPx.coerceAtLeast(1f),
         )
         if (image.pageBreakBefore) advanceColumn()
@@ -527,16 +567,16 @@ internal class ReaderPaginationSession(
         val continuousFullImage = config.continuousScroll &&
                 image.scaleMode == ReaderImageScaleMode.FIT_WIDTH
         val scale = if (singleImage) {
-            minOf(config.contentWidthPx / sourceWidth, availableHeight / sourceHeight)
+            minOf(columnContentWidth() / sourceWidth, availableHeight / sourceHeight)
         } else if (continuousFullImage) {
-            config.contentWidthPx / sourceWidth
+            columnContentWidth() / sourceWidth
         } else when (image.scaleMode) {
             ReaderImageScaleMode.CONTAIN_NO_UPSCALE -> minOf(
-                config.contentWidthPx / sourceWidth, availableHeight / sourceHeight, 1f
+                columnContentWidth() / sourceWidth, availableHeight / sourceHeight, 1f
             )
 
             ReaderImageScaleMode.FIT_WIDTH -> minOf(
-                config.contentWidthPx / sourceWidth, availableHeight / sourceHeight
+                columnContentWidth() / sourceWidth, availableHeight / sourceHeight
             )
 
             ReaderImageScaleMode.FIT_PAGE -> error("single image handled above")
@@ -550,8 +590,8 @@ internal class ReaderPaginationSession(
         if (singleImage) y = config.paddingTopPx + (availableHeight - height) / 2f
         val x = when (image.horizontalAlignment) {
             ReaderTextAlignment.START, ReaderTextAlignment.JUSTIFY -> columnLeft()
-            ReaderTextAlignment.CENTER -> columnLeft() + (config.contentWidthPx - width) / 2f
-            ReaderTextAlignment.END -> columnLeft() + config.contentWidthPx - width
+            ReaderTextAlignment.CENTER -> columnLeft() + (columnContentWidth() - width) / 2f
+            ReaderTextAlignment.END -> columnLeft() + columnContentWidth() - width
         }
         val rowElementStart = elements.size
         elements += ReaderElement.Image(
@@ -629,11 +669,11 @@ internal class ReaderPaginationSession(
             clusters = clusters,
             widthsPx = breakerWidthsPx,
             indentCharacters = 0,
-            widthPx = (config.contentWidthPx - paragraph.restLineIndentWidthPx)
+            widthPx = (columnContentWidth() - paragraph.restLineIndentWidthPx)
                 .coerceAtLeast(0f).toInt(),
             ideographWidthPx = ideographWidth + letterSpacing,
             letterSpacingPx = letterSpacing,
-            firstLineWidthPx = (config.contentWidthPx - indentWidth)
+            firstLineWidthPx = (columnContentWidth() - indentWidth)
                 .coerceAtLeast(0f).toInt(),
             rubyGroupIds = rubyGroupIds,
         )
@@ -649,7 +689,7 @@ internal class ReaderPaginationSession(
             val from = starts.last()
             val lineIndent =
                 if (starts.size == 1) indentWidth else paragraph.restLineIndentWidthPx
-            val available = config.contentWidthPx - lineIndent
+            val available = columnContentWidth() - lineIndent
             // Advance the original visual-line cursor even when a frame forces the
             // preceding row shorter. Reusing the first end after `from` would strand the
             // remainder of that row as an unnecessary one-character line.
@@ -752,7 +792,7 @@ internal class ReaderPaginationSession(
             ) advanceColumn()
             y += linePadTopPx
             val indent = if (lineIndex == 0) indentWidth else paragraph.restLineIndentWidthPx
-            val available = (config.contentWidthPx - indent).coerceAtLeast(0f)
+            val available = (columnContentWidth() - indent).coerceAtLeast(0f)
             val naturalWidth = widthSum.toFloat() +
                     letterSpacing * (itemCount - 1).coerceAtLeast(0) + matchSum.toFloat()
             val indentItems = (paragraph.leadingIndentItems - from).coerceIn(0, itemCount)
@@ -1038,7 +1078,7 @@ internal class ReaderPaginationSession(
         val rowElementStart = elements.size
         rule.chapterPosition?.let { position ->
             elements += ReaderElement.Spacer(
-                ReaderRect(columnLeft(), lineY, columnLeft() + config.contentWidthPx, lineY + rule.widthPx),
+                ReaderRect(columnLeft(), lineY, columnLeft() + columnContentWidth(), lineY + rule.widthPx),
                 position, paragraphIndex, semanticLength = if (rule.semantic) 1 else 0,
             )
         }
@@ -1046,7 +1086,7 @@ internal class ReaderPaginationSession(
             bounds = ReaderRect(
                 columnLeft(),
                 lineY,
-                columnLeft() + config.contentWidthPx,
+                columnLeft() + columnContentWidth(),
                 lineY + rule.widthPx
             ),
             colorArgb = rule.colorArgb,
@@ -1070,7 +1110,7 @@ internal class ReaderPaginationSession(
         if (y + height > config.contentBottomPx && columnHasContent()) advanceColumn()
         val rowElementStart = elements.size
         elements += ReaderElement.Spacer(
-            bounds = ReaderRect(columnLeft(), y, columnLeft() + config.contentWidthPx, y + height),
+            bounds = ReaderRect(columnLeft(), y, columnLeft() + columnContentWidth(), y + height),
             chapterPosition = blank.chapterPosition,
             paragraphIndex = paragraphIndex,
             semanticLength = if (blank.semantic) 1 else 0,

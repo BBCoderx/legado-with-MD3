@@ -15,6 +15,7 @@ import io.legado.app.data.repository.ReadRecordRepository
 import io.legado.app.domain.gateway.BackupSettingsGateway
 import io.legado.app.domain.gateway.OtherSettingsGateway
 import io.legado.app.domain.gateway.ReadSettingsGateway
+import io.legado.app.feature.reader.core.layout.readerNarrowestColumnContentWidth
 import io.legado.app.feature.reader.core.navigation.ReaderChapterPaginationSnapshot
 import io.legado.app.feature.reader.core.source.ReaderChapterSourceParser
 import io.legado.app.feature.reader.core.semantic.ReaderSemanticLocation
@@ -403,8 +404,13 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         val environment = readerPaginationEnvironment ?: return
         val style = environment.style
         val columns = style.columnCount(environment.widthPx, environment.heightPx)
-        val contentWidth = environment.widthPx / columns - style.paddingLeftPx - style.paddingRightPx -
-            environment.contentPaddingLeftPx - environment.contentPaddingRightPx
+        val contentWidth = readerNarrowestColumnContentWidth(
+            columnCount = columns,
+            viewportWidthPx = environment.widthPx,
+            paddingLeftPx = (style.paddingLeftPx + environment.contentPaddingLeftPx).toFloat(),
+            paddingRightPx = (style.paddingRightPx + environment.contentPaddingRightPx).toFloat(),
+            spreadGutterPx = style.spreadGutterPx,
+        ).toInt()
         val contentHeight = (environment.heightPx - style.paddingTopPx - style.paddingBottomPx -
             environment.contentPaddingTopPx - environment.contentPaddingBottomPx -
             LegacyReaderPageDecorationFactory.headerExtentPx() -

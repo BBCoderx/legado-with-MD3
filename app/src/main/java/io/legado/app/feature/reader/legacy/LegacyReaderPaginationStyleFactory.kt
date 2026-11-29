@@ -107,6 +107,10 @@ object LegacyReaderPaginationStyleFactory : KoinComponent {
                 delimiter = ReadBookConfig.titleSegFlag,
                 subtitleScale = ReadBookConfig.titleSegScaling,
             ),
+            // null = 未设置：保持旧口径（中缝 = 左右边距之和），升级后排版不变。
+            spreadGutterPx = ReadBookConfig.spreadGutter
+                ?.takeIf { it >= 0 }
+                ?.let { it.dpToPx().toFloat() },
         )
     }
 

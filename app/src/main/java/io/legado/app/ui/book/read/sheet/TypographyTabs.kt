@@ -939,6 +939,13 @@ internal fun TypographyMarginTab(
     var paddingBottom by remember(config.paddingBottom) { mutableFloatStateOf(config.paddingBottom.toFloat()) }
     var paddingLeft by remember(config.paddingLeft) { mutableFloatStateOf(config.paddingLeft.toFloat()) }
     var paddingRight by remember(config.paddingRight) { mutableFloatStateOf(config.paddingRight.toFloat()) }
+    // 双页中缝：null = 未设置，此时显示「左右边距之和」，也就是升级前的中缝观感。
+    var spreadGutter by remember(config.spreadGutter, config.paddingLeft, config.paddingRight) {
+        mutableFloatStateOf(
+            (config.spreadGutter?.takeIf { it >= 0 }
+                ?: (config.paddingLeft + config.paddingRight)).toFloat()
+        )
+    }
 
     // Header padding state
     var headerPaddingTop by remember(config.headerPaddingTop) { mutableFloatStateOf(config.headerPaddingTop.toFloat()) }
@@ -1021,6 +1028,20 @@ internal fun TypographyMarginTab(
                 onRightChange = {
                     footerPaddingRight = it
                     onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.FooterPaddingRight(it.toInt())))
+                },
+            )
+        }
+
+        // 书脊中缝：只作用于横屏双页的两栏之间，单页排版不使用。
+        if (page == 0) {
+            TinySliderSettingItem(
+                title = stringResource(R.string.spread_gutter),
+                value = spreadGutter,
+                valueRange = 0f..96f,
+                imageVector = Icons.Default.SpaceBar,
+                onValueChange = {
+                    spreadGutter = it
+                    onIntent(ReadBookIntent.UpdateConfig(ConfigUpdate.SpreadGutter(it.toInt())))
                 },
             )
         }
