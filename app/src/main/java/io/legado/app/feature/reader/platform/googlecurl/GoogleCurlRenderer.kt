@@ -9,6 +9,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import io.legado.app.feature.reader.core.transition.ReaderTurnDirection
 import io.legado.app.feature.reader.core.transition.googlecurl.GoogleCurlGeometry
+import io.legado.app.feature.reader.platform.ReaderSpreadAxis
 
 /** Travelling front-face wave. Page rasterization and transaction timing belong to the host. */
 internal class GoogleCurlRenderer : AutoCloseable {
@@ -19,6 +20,7 @@ internal class GoogleCurlRenderer : AutoCloseable {
     private val colors = IntArray(vertices.size / 2)
     private val texture = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val shadow = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val axisPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pageRect = RectF()
     private var current: Bitmap? = null
     private var target: Bitmap? = null
@@ -30,13 +32,14 @@ internal class GoogleCurlRenderer : AutoCloseable {
     }
 
     fun draw(canvas: Canvas, direction: ReaderTurnDirection, progress: Float,
-        width: Float, height: Float, density: Float): Boolean {
+        width: Float, height: Float, density: Float, spreadAxis: ReaderSpreadAxis? = null): Boolean {
         val current = current ?: return false
         val target = target ?: return false
         pageRect.set(0f, 0f, width, height)
         val p = progress.coerceIn(0f, 1f)
         if (p <= 0f || p >= 1f) {
             canvas.drawBitmap(if (p <= 0f) current else target, null, pageRect, texture)
+            spreadAxis?.draw(canvas, width / 2f, axisPaint)
             return true
         }
         val forward = direction == ReaderTurnDirection.NEXT
@@ -57,6 +60,7 @@ internal class GoogleCurlRenderer : AutoCloseable {
             }
         }
         canvas.drawBitmap(background, null, pageRect, texture)
+        spreadAxis?.draw(canvas, width / 2f, axisPaint)
         val shadowWidth = (22f * density).coerceAtLeast(.001f)
         // Fade with the visible sheet width, independently of the fixed-width shadow strip.
         val alpha = (255 * .25f * (edge / width).coerceIn(0f, 1f)).toInt()

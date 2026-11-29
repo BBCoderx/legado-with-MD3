@@ -14,6 +14,7 @@ import io.legado.app.feature.reader.core.transition.ioscurl.model.CurlDirection
 import io.legado.app.feature.reader.core.transition.ioscurl.model.CurlKind
 import io.legado.app.feature.reader.core.transition.ioscurl.model.CurlRect
 import io.legado.app.feature.reader.core.transition.ioscurl.model.CurlValues
+import io.legado.app.feature.reader.platform.ReaderSpreadAxis
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,6 +23,37 @@ import org.junit.runner.RunWith
 /** Exercises actual GLES shader compilation, mesh rasterization, readback and context restoration. */
 @RunWith(AndroidJUnit4::class)
 class IosCurlRendererDeviceTest {
+    @Test fun sheetCoversAxisButBareUnderlayShowsIt() {
+        val width = 128
+        val height = 128
+        val current = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val target = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        current.eraseColor(Color.WHITE)
+        target.eraseColor(Color.BLUE)
+        val axis = ReaderSpreadAxis(32f, 96f, 4f, Color.RED)
+        val config = CurlConfig(width.toDouble(), height.toDouble(), kind = CurlKind.Automatic)
+        val from = CurlControl.begin(config).from
+        val frame = CurlMesh().build(CurlMeshInput(from, config.width, config.height))
+        val sheet = CurlPassGeometry(frame, 0, 1f / frame.width, 0f, 1f / frame.height, 0.0)
+        try {
+            IosCurlRenderer().use { renderer ->
+                renderer.upload(current, target)
+                renderer.bindOutput(output)
+                renderer.render(emptyList(), emptyList(), 1, 64f, 64f, axis)
+                assertEquals(Color.RED, output.getPixel(64, 64))
+                assertEquals(Color.BLUE, output.getPixel(64, 16))
+                renderer.render(listOf(sheet), emptyList(), 1, 128f, 128f, axis)
+                val covered = output.getPixel(64, 64)
+                assertTrue("opaque paper must cover the red axis", Color.green(covered) > 100)
+            }
+        } finally {
+            current.recycle()
+            target.recycle()
+            output.recycle()
+        }
+    }
+
     @Test fun bothDirectionsRevealTheTargetAndRestoreTheCallingContext() {
         for ((width, height) in listOf(320 to 480, 480 to 320)) {
             for (direction in CurlDirection.entries) {

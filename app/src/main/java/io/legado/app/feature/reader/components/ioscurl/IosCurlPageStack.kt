@@ -35,6 +35,7 @@ import io.legado.app.feature.reader.PageSnapshotBitmapPool
 import io.legado.app.feature.reader.PageSnapshotKey
 import io.legado.app.feature.reader.PageSnapshotLayer
 import io.legado.app.feature.reader.drawPageSnapshot
+import io.legado.app.feature.reader.drawSpreadAxisLine
 import io.legado.app.feature.reader.core.transition.ioscurl.layout.CurlLayout
 import io.legado.app.feature.reader.core.transition.ioscurl.layout.CurlSpreadRenderPlan
 import io.legado.app.feature.reader.core.transition.ioscurl.layout.CurlUnderlayRenderPlan
@@ -52,6 +53,7 @@ import io.legado.app.feature.reader.core.transition.ReaderTurnDirection
 import io.legado.app.feature.reader.platform.ioscurl.CurlPassGeometry
 import io.legado.app.feature.reader.platform.ioscurl.IosCurlRenderer
 import io.legado.app.feature.reader.platform.ioscurl.IosCurlCanvasRenderer
+import io.legado.app.feature.reader.platform.ReaderSpreadAxis
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
@@ -67,6 +69,7 @@ internal fun IosCurlPageStack(
     baseLayer: GraphicsLayer,
     revealLayer: GraphicsLayer,
     background: Color,
+    spreadAxis: ReaderSpreadAxis?,
     snapshotKey: (ReaderPage, Int, Int) -> PageSnapshotKey,
     settled: (ReaderPage) -> Boolean,
     pageContent: @Composable (ReaderPage) -> Unit,
@@ -91,6 +94,7 @@ internal fun IosCurlPageStack(
     val target = (if (direction == ReaderTurnDirection.NEXT) pages.next else pages.previous)
     if (target == null) {
         pageContent(current)
+        Canvas(Modifier.fillMaxSize()) { drawSpreadAxisLine(spreadAxis) }
         SideEffect { turn.rendererReady() }
         return
     }
@@ -173,13 +177,14 @@ internal fun IosCurlPageStack(
         Canvas(Modifier.fillMaxSize()) {
             val config = turn.config
             val values = turn.values // Read animation state only in the draw phase.
-            if (!prepared || config == null || !graphics.draw(drawContext.canvas.nativeCanvas, config, values, background)) {
+            if (!prepared || config == null || !graphics.draw(drawContext.canvas.nativeCanvas, config, values, background, spreadAxis)) {
                 // Loading images or unavailable GL resources must not expose a blank surface.
                 val endpoints = config?.let(CurlControl::endpoints)
                 val progress = endpoints?.let { (values.time - it.from.time) / (it.to.time - it.from.time) } ?: 0.0
                 val showTarget = progress >= .5
                 drawPageSnapshot(if (showTarget) targetBitmap else currentBitmap,
                     if (showTarget) revealLayer else baseLayer, width, height)
+                drawSpreadAxisLine(spreadAxis)
             }
         }
     }
@@ -192,6 +197,7 @@ internal class IosCurlGraphics : AutoCloseable {
     private var output: Bitmap? = null
     private val mesh = CurlMesh()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private var submittedAxis: ReaderSpreadAxis? = null
     private val outputRect = RectF()
     private var failed = false
     private var view: TextureView? = null
@@ -301,12 +307,19 @@ internal class IosCurlGraphics : AutoCloseable {
         }
     }
 
-    fun draw(canvas: android.graphics.Canvas, config: CurlConfig, inputValues: CurlValues, background: Color): Boolean {
+    fun draw(
+        canvas: android.graphics.Canvas,
+        config: CurlConfig,
+        inputValues: CurlValues,
+        background: Color,
+        spreadAxis: ReaderSpreadAxis? = null,
+    ): Boolean {
         if (closed || failed) return false
         var direct = windowReady && renderer?.hasWindow == true
         val values = inputValues.renderValues()
         // TextureView invalidations must not become a second animation clock.
-        if (direct && submittedValues == values && submittedConfig == config && submittedBackground == background) {
+        if (direct && submittedValues == values && submittedConfig == config &&
+            submittedBackground == background && submittedAxis == spreadAxis) {
             return windowPresented
         }
         try {
@@ -387,7 +400,7 @@ internal class IosCurlGraphics : AutoCloseable {
                     try {
                         // ReaderPageCanvas records a full background before its content.
                         native.draw(canvas, passes, underlays, underTexture, config.width,
-                            config.height, opaquePageBackground = opaque)
+                            config.height, opaquePageBackground = opaque, spreadAxis = spreadAxis)
                         return true
                     } catch (error: RuntimeException) {
                         unavailableCanvas(error)
@@ -406,7 +419,7 @@ internal class IosCurlGraphics : AutoCloseable {
             if (direct) {
                 val generation = windowGeneration
                 renderer.renderAsync(passes, underlays, underTexture,
-                    config.width.toFloat(), config.height.toFloat()) { error ->
+                    config.width.toFloat(), config.height.toFloat(), spreadAxis) { error ->
                     if (error != null) main.post {
                         if (generation == windowGeneration && this.renderer === renderer) {
                             unavailableWindow(error)
@@ -416,11 +429,12 @@ internal class IosCurlGraphics : AutoCloseable {
                 submittedValues = values
                 submittedConfig = config
                 submittedBackground = background
+                submittedAxis = spreadAxis
                 // Keep the snapshot above the window until its first buffer is latched.
                 return windowPresented
             }
             renderer.render(passes, underlays, underTexture,
-                config.width.toFloat(), config.height.toFloat())
+                config.width.toFloat(), config.height.toFloat(), spreadAxis)
             val saved = canvas.save()
             try {
                 canvas.translate(0f, outputRect.height())

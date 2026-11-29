@@ -17,6 +17,7 @@ import io.legado.app.feature.reader.core.transition.ioscurl.layout.CurlUnderlayR
 import io.legado.app.feature.reader.core.transition.ioscurl.math.BinaryMath
 import io.legado.app.feature.reader.core.transition.ioscurl.mesh.CurlDrawBatch
 import io.legado.app.feature.reader.core.transition.ioscurl.model.CurlRect
+import io.legado.app.feature.reader.platform.ReaderSpreadAxis
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.max
@@ -28,6 +29,7 @@ import kotlin.math.roundToInt
 internal class IosCurlCanvasRenderer(val current: Bitmap, val target: Bitmap) {
     private val pages = arrayOf(current, target)
     private val shaders = pages.map { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+    private val axisPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val paint = Paint().apply {
         color = Color.WHITE
         isFilterBitmap = true
@@ -66,6 +68,7 @@ internal class IosCurlCanvasRenderer(val current: Bitmap, val target: Bitmap) {
         width: Double,
         height: Double,
         opaquePageBackground: Boolean,
+        spreadAxis: ReaderSpreadAxis? = null,
     ) {
         require(canvas.isHardwareAccelerated)
         require(canDraw(width, height, underlays, opaquePageBackground))
@@ -105,6 +108,7 @@ internal class IosCurlCanvasRenderer(val current: Bitmap, val target: Bitmap) {
                 )
             }
             canvas.restoreToCount(underlayState)
+            spreadAxis?.draw(canvas, current.width / 2f, axisPaint)
             for (index in meshes.indices) {
                 val pass = passes[index]
                 for (batchIndex in meshes[index].indices) {

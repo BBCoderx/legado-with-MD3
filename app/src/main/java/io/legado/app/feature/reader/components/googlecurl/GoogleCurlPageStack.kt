@@ -25,10 +25,12 @@ import io.legado.app.feature.reader.PageSnapshotBitmapPool
 import io.legado.app.feature.reader.PageSnapshotKey
 import io.legado.app.feature.reader.PageSnapshotLayer
 import io.legado.app.feature.reader.drawPageSnapshot
+import io.legado.app.feature.reader.drawSpreadAxisLine
 import io.legado.app.feature.reader.core.model.ReaderPage
 import io.legado.app.feature.reader.core.model.ReaderPageWindow
 import io.legado.app.feature.reader.core.transition.ReaderTurnDirection
 import io.legado.app.feature.reader.platform.googlecurl.GoogleCurlRenderer
+import io.legado.app.feature.reader.platform.ReaderSpreadAxis
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
 import kotlin.math.roundToInt
@@ -37,6 +39,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun GoogleCurlPageStack(
     pages: ReaderPageWindow,
+    spreadAxis: ReaderSpreadAxis?,
     direction: ReaderTurnDirection,
     progress: () -> Float,
     redrawSignal: State<Long>,
@@ -52,6 +55,7 @@ internal fun GoogleCurlPageStack(
     val target = if (direction == ReaderTurnDirection.NEXT) pages.next else pages.previous
     if (target == null) {
         pageContent(current)
+        Canvas(Modifier.fillMaxSize()) { drawSpreadAxisLine(spreadAxis) }
         SideEffect(onReady)
         return
     }
@@ -105,7 +109,7 @@ internal fun GoogleCurlPageStack(
             val p = progress().coerceIn(0f, 1f)
             val drawn = if (prepared) try {
                 renderer.draw(drawContext.canvas.nativeCanvas, direction, p,
-                    width.toFloat(), height.toFloat(), density.density)
+                    width.toFloat(), height.toFloat(), density.density, spreadAxis)
             } catch (e: RuntimeException) {
                 Timber.tag("GoogleCurl").w(e, "Wave drawing unavailable; using recorded page layers")
                 renderer.close()
@@ -119,6 +123,7 @@ internal fun GoogleCurlPageStack(
                 // Keep the same commit/cancel transaction when rasterization is unavailable.
                 if (direction == ReaderTurnDirection.NEXT) {
                     drawPageSnapshot(targetBitmap, revealLayer, width, height)
+                    drawSpreadAxisLine(spreadAxis)
                     clipRect(right = width * (1f - p)) {
                         translate(left = -width * p) {
                             drawPageSnapshot(currentBitmap, baseLayer, width, height)
@@ -126,6 +131,7 @@ internal fun GoogleCurlPageStack(
                     }
                 } else {
                     drawPageSnapshot(currentBitmap, baseLayer, width, height)
+                    drawSpreadAxisLine(spreadAxis)
                     translate(left = width * (p - 1f)) {
                         drawPageSnapshot(targetBitmap, revealLayer, width, height)
                     }

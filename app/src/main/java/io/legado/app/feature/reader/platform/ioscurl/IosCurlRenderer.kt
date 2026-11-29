@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicLong
 import io.legado.app.feature.reader.core.transition.ioscurl.mesh.*
 import io.legado.app.feature.reader.core.transition.ioscurl.layout.CurlUnderlayRenderPlan
 import io.legado.app.feature.reader.core.transition.ioscurl.model.CurlRect
+import io.legado.app.feature.reader.platform.ReaderSpreadAxis
 
 /** GLES2 raster adapter only: consumes Kotlin mesh packets with the recovered 0/3/12 programs.
  * One GL worker owns its resources; the host supplies poses without a separate animation clock.
@@ -59,6 +60,7 @@ internal class IosCurlRenderer : AutoCloseable {
         val underTexture: Int,
         val width: Float,
         val height: Float,
+        val spreadAxis: ReaderSpreadAxis?,
         val complete: (Throwable?) -> Unit,
     )
 
@@ -253,10 +255,11 @@ internal class IosCurlRenderer : AutoCloseable {
         underTexture: Int,
         logicalWidth: Float,
         logicalHeight: Float,
+        spreadAxis: ReaderSpreadAxis? = null,
         complete: (Throwable?) -> Unit,
     ) {
         val request = PendingFrame(generation.get(), passes.toList(), underlays.toList(),
-            underTexture, logicalWidth, logicalHeight, complete)
+            underTexture, logicalWidth, logicalHeight, spreadAxis, complete)
         synchronized(queueLock) {
             if (closed.get()) return
             pending = request
@@ -289,7 +292,7 @@ internal class IosCurlRenderer : AutoCloseable {
             if (closed.get() || request.generation != generation.get() || !hasWindow) return
             try {
                 render(request.passes, request.underlays, request.underTexture,
-                    request.width, request.height)
+                    request.width, request.height, request.spreadAxis)
                 null
             } catch (error: RuntimeException) {
                 error
@@ -311,7 +314,8 @@ internal class IosCurlRenderer : AutoCloseable {
         underlays: List<CurlUnderlayRenderPlan>,
         underTexture: Int,
         logicalWidth: Float,
-        logicalHeight: Float
+        logicalHeight: Float,
+        spreadAxis: ReaderSpreadAxis? = null,
     ) = onWorker {
         val window = windowSurface
         val drawToWindow = window != EGL14.EGL_NO_SURFACE
@@ -337,6 +341,7 @@ internal class IosCurlRenderer : AutoCloseable {
                 underlay.source,
                 underlay.frame
             )
+            spreadAxis?.let { drawSpreadAxis(it, logicalWidth, logicalHeight, bitmap.width, bitmap.height) }
             // 每个 pass 就是一片纸面：自己的快照、自己的半幅取样、自己的输出位移。
             for (pass in passes) {
                 project(logicalWidth, logicalHeight, pass.originX)
@@ -417,6 +422,33 @@ internal class IosCurlRenderer : AutoCloseable {
         ))
             vertexBuffer.put(floatArrayOf(p[0], p[1], 0f, 1f, p[2], p[3], 1f, 1f, 1f, 1f))
         bind(1, texture, 1f, 0f, 1f, false); GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+    }
+
+    // The mesh uses logical coordinates (dp), while the axis arrives in output pixels.
+    private fun drawSpreadAxis(
+        axis: ReaderSpreadAxis,
+        logicalWidth: Float,
+        logicalHeight: Float,
+        pixelWidth: Int,
+        pixelHeight: Int,
+    ) {
+        val half = axis.widthPx * logicalWidth / pixelWidth / 2f
+        val center = logicalWidth / 2f
+        val top = axis.topPx * logicalHeight / pixelHeight
+        val bottom = axis.bottomPx * logicalHeight / pixelHeight
+        val alpha = (axis.colorArgb ushr 24) / 255f
+        val red = ((axis.colorArgb ushr 16) and 255) / 255f * alpha
+        val green = ((axis.colorArgb ushr 8) and 255) / 255f * alpha
+        val blue = (axis.colorArgb and 255) / 255f * alpha
+        vertexBuffer.clear()
+        repeat(4) { vertex ->
+            val x = if (vertex < 2) center - half else center + half
+            val y = if (vertex % 2 == 0) top else bottom
+            vertexBuffer.put(x).put(y).put(0f).put(1f).put(0f).put(0f)
+                .put(red).put(green).put(blue).put(alpha)
+        }
+        bind(0, 0, 1f, 0f, 1f, true)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
 
     private fun draw(batch: CurlDrawBatch, texture: Int, pass: CurlPassGeometry) {

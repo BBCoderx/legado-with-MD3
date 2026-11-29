@@ -169,6 +169,7 @@ import io.legado.app.feature.reader.legacy.LegacyReaderPageDecorationFactory
 import io.legado.app.feature.reader.platform.ReaderAndroidPaintFactory
 import io.legado.app.feature.reader.platform.ReaderBookmarkBadgeRenderer
 import io.legado.app.feature.reader.platform.ReaderPageDecorationDrawCache
+import io.legado.app.feature.reader.platform.ReaderSpreadAxis
 import io.legado.app.feature.reader.platform.ReaderTextBackgroundLoader
 import io.legado.app.help.config.ReadBookConfig
 import io.legado.app.model.ReadBook
@@ -1637,6 +1638,17 @@ fun ReaderCanvasSurface(
                 }
             }
         }) {
+        val spreadAxis = if (current.columnCount == 2 && transitionMode != ReaderTransitionMode.SCROLL) {
+            val strokeWidth = with(LocalDensity.current) {
+                ReadBookConfig.underlineHeight.dp.toPx().coerceAtLeast(1f)
+            }
+            spreadAxisFor(current, strokeWidth)
+        } else null
+        val curlOwnsAxis = composedTurnDirection != null && when (transitionMode) {
+            ReaderTransitionMode.IOS_CURL, ReaderTransitionMode.GOOGLE_CURL,
+            ReaderTransitionMode.SIMULATION -> true
+            else -> false
+        }
         if (ReaderViewportLayerPolicy.usesFixedBackground(transitionMode)) {
             ReaderBackgroundSurface(
                 pageBackgroundImage,
@@ -1678,6 +1690,7 @@ fun ReaderCanvasSurface(
             }
         } else if (transitionMode == ReaderTransitionMode.IOS_CURL) {
             IosCurlPageStack(
+                spreadAxis = spreadAxis,
                 pages = pages,
                 direction = composedTurnDirection,
                 turn = iosCurl,
@@ -1698,6 +1711,7 @@ fun ReaderCanvasSurface(
             }
         } else if (transitionMode == ReaderTransitionMode.GOOGLE_CURL && composedTurnDirection != null) {
             GoogleCurlPageStack(
+                spreadAxis = spreadAxis,
                 pages = pages,
                 direction = composedTurnDirection,
                 progress = { (abs(displayOffset) / current.widthPx.coerceAtLeast(1)).coerceIn(0f, 1f) },
@@ -1718,6 +1732,7 @@ fun ReaderCanvasSurface(
             }
         } else if (transitionMode == ReaderTransitionMode.SIMULATION && composedTurnDirection != null) {
             SimulationPageStack(
+                spreadAxis = spreadAxis,
                 redrawSignal = redrawSignal,
                 pages = pages,
                 direction = composedTurnDirection,
@@ -1855,10 +1870,8 @@ fun ReaderCanvasSurface(
                 )
             }
         }
-        if (transitionMode != ReaderTransitionMode.SCROLL && current.columnCount == 2) {
-            // 双页书脊（对称轴）：画在页面之上、按正文栏区间收口，翻页过程中也不跟着纸片走。
-            // 换页/装机首帧都会重录这块，别让它只在"排版环境还没发布"的那一帧定型。
-            Canvas(Modifier.fillMaxSize()) { drawSpreadAxisLine(current) }
+        if (!curlOwnsAxis && spreadAxis != null) {
+            Canvas(Modifier.fillMaxSize()) { drawSpreadAxisLine(spreadAxis) }
         }
         if (transitionMode != ReaderTransitionMode.SCROLL && autoPageActive) {
             // 自动翻页的"下一页揭示"，对照旧 `AutoPager.onDraw`：
@@ -2355,6 +2368,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrollPageConte
  */
 @Composable
 private fun SimulationPageStack(
+    spreadAxis: ReaderSpreadAxis?,
     redrawSignal: State<Long>,
     pages: ReaderPageWindow,
     direction: ReaderTurnDirection,
@@ -2380,7 +2394,10 @@ private fun SimulationPageStack(
     val redrawRevision = redrawSignal.value
     val basePage = if (direction == ReaderTurnDirection.NEXT) pages.current else pages.previous
     val revealPage = if (direction == ReaderTurnDirection.NEXT) pages.next else pages.current
-    if (basePage == null || revealPage == null) return
+    if (basePage == null || revealPage == null) {
+        Canvas(Modifier.fillMaxSize()) { drawSpreadAxisLine(spreadAxis) }
+        return
+    }
     val renderPaths = remember { ReaderCurlRenderPaths() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
@@ -2506,6 +2523,7 @@ private fun SimulationPageStack(
                         drawPageSnapshot(revealBitmap, revealLayer, widthPx, heightPx, revealSrc)
                     }
                 }
+                drawSpreadAxisLine(spreadAxis)
                 return@Canvas
             }
             val paths = renderPaths.update(frame, sheetWidth, height)
@@ -2525,6 +2543,10 @@ private fun SimulationPageStack(
                         drawCurlBackShadow(frame, sheetWidth, lift)
                     }
                 }
+            }
+            // 书脊固定在底页上，跨过书脊的纸背在它上面合成。
+            drawSpreadAxisLine(spreadAxis)
+            withTransform({ translate(sheetLeft, 0f) }) {
                 // ② 翻动页背面：邻组的另一半，先水平预翻转、再走折页反射。
                 //    反射（关于竖直折线）∘ 水平翻转 = 平移，所以落定时文字是正的。
                 //    裁剪切在纹理空间（镜像之内）——纸片才能跨过书脊落到屏幕的另一半；
@@ -2916,22 +2938,25 @@ private class ReaderCurlRenderPaths {
  * 颜色取正文文字色、粗细取正文下划线粗细（[ReadBookConfig.underlineHeight]，至少 1px）；
  * 单页不画。
  */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSpreadAxisLine(page: ReaderPage) {
-    if (page.columnCount != 2) return
-    val environment = ReadBook.paginationEnvironment ?: return
+private fun spreadAxisFor(page: ReaderPage, strokeWidth: Float): ReaderSpreadAxis? {
+    val environment = ReadBook.paginationEnvironment ?: return null
     val columns = environment.style.columnCount(environment.widthPx, environment.heightPx)
-    if (columns < 2) return
-    // 上端直接用这一页的内容区上沿（= 页眉高度 + 正文上边距），与正文起点严格对齐。
+    if (columns != 2) return null
     val top = page.contentTopPx
-    val bottom = size.height -
+    val bottom = page.heightPx -
             (environment.style.paddingBottomPx + environment.contentPaddingBottomPx) -
             LegacyReaderPageDecorationFactory.footerExtentPx(columns)
-    if (bottom <= top) return
+    if (bottom <= top) return null
+    return ReaderSpreadAxis(top, bottom, strokeWidth, ReadBookConfig.textColor)
+}
+
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSpreadAxisLine(axis: ReaderSpreadAxis?) {
+    axis ?: return
     drawLine(
-        color = Color(ReadBookConfig.textColor),
-        start = Offset(size.width / 2f, top),
-        end = Offset(size.width / 2f, bottom),
-        strokeWidth = ReadBookConfig.underlineHeight.dp.toPx().coerceAtLeast(1f),
+        color = Color(axis.colorArgb),
+        start = Offset(size.width / 2f, axis.topPx),
+        end = Offset(size.width / 2f, axis.bottomPx),
+        strokeWidth = axis.widthPx,
     )
 }
 
