@@ -1,6 +1,7 @@
 package io.legado.app.ui.book.read.sheet
 
 import android.content.Context
+import android.content.res.Configuration
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -57,6 +58,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
@@ -66,6 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.legado.app.R
 import io.legado.app.constant.ReadTipType
 import io.legado.app.data.repository.ReadSettingsRepository
+import io.legado.app.domain.model.settings.ReadPadding
 import io.legado.app.ui.book.read.ConfigUpdate
 import io.legado.app.ui.book.read.ReadBookIntent
 import io.legado.app.ui.book.read.ReadBookSheet
@@ -934,12 +937,12 @@ internal fun TypographyMarginTab(
     page: Int,
     modifier: Modifier = Modifier,
 ) {
-    // Body padding state
+    // 「单页（单栏）」那套：老配置的四个边距项，横屏双页之外的场合都用它。
     var paddingTop by remember(config.paddingTop) { mutableFloatStateOf(config.paddingTop.toFloat()) }
     var paddingBottom by remember(config.paddingBottom) { mutableFloatStateOf(config.paddingBottom.toFloat()) }
     var paddingLeft by remember(config.paddingLeft) { mutableFloatStateOf(config.paddingLeft.toFloat()) }
     var paddingRight by remember(config.paddingRight) { mutableFloatStateOf(config.paddingRight.toFloat()) }
-    // 双页中缝：null = 未设置，此时显示「左右边距之和」，也就是升级前的中缝观感。
+    // 双页中缝：null = 未设置，此时显示「左右边距之和」，也就是没拆两套时的中缝观感。
     var spreadGutter by remember(config.spreadGutter, config.paddingLeft, config.paddingRight) {
         mutableFloatStateOf(
             (config.spreadGutter?.takeIf { it >= 0 }
@@ -959,14 +962,73 @@ internal fun TypographyMarginTab(
     var footerPaddingLeft by remember(config.footerPaddingLeft) { mutableFloatStateOf(config.footerPaddingLeft.toFloat()) }
     var footerPaddingRight by remember(config.footerPaddingRight) { mutableFloatStateOf(config.footerPaddingRight.toFloat()) }
 
+    // 「双页（双栏）」那套：没设过时按单页那套显示，拖一下就写成独立的一份。
+    val singleBodyPadding = ReadPadding(
+        left = config.paddingLeft,
+        top = config.paddingTop,
+        right = config.paddingRight,
+        bottom = config.paddingBottom,
+    )
+    val singleHeaderPadding = ReadPadding(
+        left = config.headerPaddingLeft,
+        top = config.headerPaddingTop,
+        right = config.headerPaddingRight,
+        bottom = config.headerPaddingBottom,
+    )
+    val singleFooterPadding = ReadPadding(
+        left = config.footerPaddingLeft,
+        top = config.footerPaddingTop,
+        right = config.footerPaddingRight,
+        bottom = config.footerPaddingBottom,
+    )
+    val spreadBodyPadding = remember(config.spreadPadding, singleBodyPadding) {
+        ReadPadding.decode(config.spreadPadding) ?: singleBodyPadding
+    }
+    val spreadHeaderPadding = remember(config.spreadHeaderPadding, singleHeaderPadding) {
+        ReadPadding.decode(config.spreadHeaderPadding) ?: singleHeaderPadding
+    }
+    val spreadFooterPadding = remember(config.spreadFooterPadding, singleFooterPadding) {
+        ReadPadding.decode(config.spreadFooterPadding) ?: singleFooterPadding
+    }
+
+    // 默认停在与当前屏幕方向对应的那一组，省得为了改双页边距还要先切一下。
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var marginTarget by remember {
+        mutableStateOf(if (landscape) MARGIN_TARGET_SPREAD else MARGIN_TARGET_SINGLE)
+    }
+    val editingSpread = marginTarget == MARGIN_TARGET_SPREAD
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(top = 8.dp),
     ) {
+        TinyDropdownSettingItem(
+            title = stringResource(R.string.padding_target),
+            selectedValue = marginTarget,
+            displayEntries = arrayOf(
+                stringResource(R.string.padding_target_single),
+                stringResource(R.string.padding_target_spread),
+            ),
+            entryValues = arrayOf(MARGIN_TARGET_SINGLE, MARGIN_TARGET_SPREAD),
+            imageVector = Icons.Default.Layers,
+            onValueChange = { marginTarget = it },
+        )
+
         when (page) {
-            0 -> PaddingSliders(
+            0 -> if (editingSpread) {
+                PaddingSliderGroup(
+                    value = spreadBodyPadding,
+                    onChange = { padding ->
+                        onIntent(
+                            ReadBookIntent.UpdateConfig(
+                                ConfigUpdate.SpreadPadding(ReadPadding.encode(padding)),
+                            ),
+                        )
+                    },
+                )
+            } else PaddingSliders(
                 top = paddingTop, bottom = paddingBottom,
                 left = paddingLeft, right = paddingRight,
                 onTopChange = {
@@ -987,7 +1049,19 @@ internal fun TypographyMarginTab(
                 },
             )
 
-            1 -> PaddingSliders(
+            1 -> if (editingSpread) {
+                PaddingSliderGroup(
+                    value = spreadHeaderPadding,
+                    maxValue = 300f,
+                    onChange = { padding ->
+                        onIntent(
+                            ReadBookIntent.UpdateConfig(
+                                ConfigUpdate.SpreadHeaderPadding(ReadPadding.encode(padding)),
+                            ),
+                        )
+                    },
+                )
+            } else PaddingSliders(
                 top = headerPaddingTop, bottom = headerPaddingBottom,
                 left = headerPaddingLeft, right = headerPaddingRight,
                 maxValue = 300f,
@@ -1009,7 +1083,19 @@ internal fun TypographyMarginTab(
                 },
             )
 
-            else -> PaddingSliders(
+            else -> if (editingSpread) {
+                PaddingSliderGroup(
+                    value = spreadFooterPadding,
+                    maxValue = 300f,
+                    onChange = { padding ->
+                        onIntent(
+                            ReadBookIntent.UpdateConfig(
+                                ConfigUpdate.SpreadFooterPadding(ReadPadding.encode(padding)),
+                            ),
+                        )
+                    },
+                )
+            } else PaddingSliders(
                 top = footerPaddingTop, bottom = footerPaddingBottom,
                 left = footerPaddingLeft, right = footerPaddingRight,
                 maxValue = 300f,
@@ -1032,8 +1118,8 @@ internal fun TypographyMarginTab(
             )
         }
 
-        // 书脊中缝：只作用于横屏双页的两栏之间，单页排版不使用。
-        if (page == 0) {
+        // 书脊中缝只属于双页那套：单栏时它本来就不生效。
+        if (page == 0 && editingSpread) {
             TinySliderSettingItem(
                 title = stringResource(R.string.spread_gutter),
                 value = spreadGutter,
@@ -1045,8 +1131,46 @@ internal fun TypographyMarginTab(
                 },
             )
         }
-
     }
+}
+
+private const val MARGIN_TARGET_SINGLE = "1"
+private const val MARGIN_TARGET_SPREAD = "2"
+
+/** 一组边距的四个滑块；整组以 `left,top,right,bottom` 一次写回。 */
+@Composable
+private fun PaddingSliderGroup(
+    value: ReadPadding,
+    maxValue: Float = 200f,
+    onChange: (ReadPadding) -> Unit,
+) {
+    var top by remember(value.top) { mutableFloatStateOf(value.top.toFloat()) }
+    var bottom by remember(value.bottom) { mutableFloatStateOf(value.bottom.toFloat()) }
+    var left by remember(value.left) { mutableFloatStateOf(value.left.toFloat()) }
+    var right by remember(value.right) { mutableFloatStateOf(value.right.toFloat()) }
+    PaddingSliders(
+        top = top,
+        bottom = bottom,
+        left = left,
+        right = right,
+        maxValue = maxValue,
+        onTopChange = {
+            top = it
+            onChange(ReadPadding(left.toInt(), it.toInt(), right.toInt(), bottom.toInt()))
+        },
+        onBottomChange = {
+            bottom = it
+            onChange(ReadPadding(left.toInt(), top.toInt(), right.toInt(), it.toInt()))
+        },
+        onLeftChange = {
+            left = it
+            onChange(ReadPadding(it.toInt(), top.toInt(), right.toInt(), bottom.toInt()))
+        },
+        onRightChange = {
+            right = it
+            onChange(ReadPadding(left.toInt(), top.toInt(), it.toInt(), bottom.toInt()))
+        },
+    )
 }
 
 // endregion

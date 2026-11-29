@@ -48,18 +48,23 @@ object LegacyReaderPageDecorationFactory : KoinComponent {
         else -> "sans-serif"
     }
 
-    fun headerExtentPx(): Float = if (headerVisible()) {
+    /**
+     * @param columnCount 本次排版的栏数：双页（双栏）与单栏各有一套页眉边距，高度预留按它算。
+     */
+    fun headerExtentPx(columnCount: Int = 1): Float = if (headerVisible()) {
+        val padding = ReadBookConfig.headerPaddingFor(columnCount)
         tipRowExtentPx(
             fontSizePx = ReadBookConfig.headerFontSize.toFloat().spToPx(),
             fontPath = tipFontPath(ReadBookConfig.headerFont),
             fontFamily = tipFontFamily(),
-            paddingTopPx = ReadBookConfig.headerPaddingTop.dpToPx().toFloat(),
-            paddingBottomPx = ReadBookConfig.headerPaddingBottom.dpToPx().toFloat(),
+            paddingTopPx = padding.top.dpToPx().toFloat(),
+            paddingBottomPx = padding.bottom.dpToPx().toFloat(),
             dividerVisible = ReadBookConfig.showHeaderLine,
         )
     } else 0f
 
-    fun footerExtentPx(): Float = if (footerVisible()) {
+    fun footerExtentPx(columnCount: Int = 1): Float = if (footerVisible()) {
+        val padding = ReadBookConfig.footerPaddingFor(columnCount)
         tipRowExtentPx(
             fontSizePx = (if (ReadBookConfig.applyHeaderStyle) {
                 ReadBookConfig.headerFontSize
@@ -70,8 +75,8 @@ object LegacyReaderPageDecorationFactory : KoinComponent {
                 if (ReadBookConfig.applyHeaderStyle) ReadBookConfig.headerFont else ReadBookConfig.footerFont
             ),
             fontFamily = tipFontFamily(),
-            paddingTopPx = ReadBookConfig.footerPaddingTop.dpToPx().toFloat(),
-            paddingBottomPx = ReadBookConfig.footerPaddingBottom.dpToPx().toFloat(),
+            paddingTopPx = padding.top.dpToPx().toFloat(),
+            paddingBottomPx = padding.bottom.dpToPx().toFloat(),
             dividerVisible = ReadBookConfig.showFooterLine,
         )
     } else 0f
@@ -111,8 +116,12 @@ object LegacyReaderPageDecorationFactory : KoinComponent {
         contentPaddingTopPx: Int = 0,
         contentPaddingRightPx: Int = 0,
         contentPaddingBottomPx: Int = 0,
+        columnCount: Int = 1,
     ): ReaderPageDecoration {
         val settings = readSettings.currentSettings
+        val bodyPadding = ReadBookConfig.bodyPaddingFor(columnCount)
+        val headerPadding = ReadBookConfig.headerPaddingFor(columnCount)
+        val footerPadding = ReadBookConfig.footerPaddingFor(columnCount)
         val wholeBook = ReadBook.getWholeBookPageState(page.id.chapterIndex, page.id.pageIndex)
         val context = ReaderTipValueContext(
             bookName = ReadBook.book?.name.orEmpty(),
@@ -162,9 +171,9 @@ object LegacyReaderPageDecorationFactory : KoinComponent {
                 pageWidthPx = page.widthPx,
                 // page.contentTopPx = body top padding + contentPaddingTop + header height;
                 // subtracting the body top padding yields the header bottom edge (viewport top when header is off).
-                headerBottomPx = page.contentTopPx - ReadBookConfig.paddingTop.dpToPx(),
-                contentRightPaddingPx = ReadBookConfig.paddingRight.dpToPx(),
-                contentLeftPaddingPx = ReadBookConfig.paddingLeft.dpToPx(),
+                headerBottomPx = page.contentTopPx - bodyPadding.top.dpToPx(),
+                contentRightPaddingPx = bodyPadding.right.dpToPx(),
+                contentLeftPaddingPx = bodyPadding.left.dpToPx(),
                 pageHeightPx = page.heightPx,
                 density = appCtx.resources.displayMetrics.density,
                 sizeDp = settings.bookmarkBadgeSize,
@@ -191,10 +200,10 @@ object LegacyReaderPageDecorationFactory : KoinComponent {
                 ),
                 fontSizePx = ReadBookConfig.headerFontSize.toFloat().spToPx(),
                 fontPath = tipFontPath(ReadBookConfig.headerFont),
-                paddingLeftPx = ReadBookConfig.headerPaddingLeft.dpToPx() + contentPaddingLeftPx.toFloat(),
-                paddingTopPx = ReadBookConfig.headerPaddingTop.dpToPx() + contentPaddingTopPx.toFloat(),
-                paddingRightPx = ReadBookConfig.headerPaddingRight.dpToPx() + contentPaddingRightPx.toFloat(),
-                paddingBottomPx = ReadBookConfig.headerPaddingBottom.dpToPx().toFloat(),
+                paddingLeftPx = headerPadding.left.dpToPx() + contentPaddingLeftPx.toFloat(),
+                paddingTopPx = headerPadding.top.dpToPx() + contentPaddingTopPx.toFloat(),
+                paddingRightPx = headerPadding.right.dpToPx() + contentPaddingRightPx.toFloat(),
+                paddingBottomPx = headerPadding.bottom.dpToPx().toFloat(),
                 dividerColorArgb = dividerColor.takeIf { ReadBookConfig.showHeaderLine },
                 fontFamily = tipFontFamily(),
                 insetLeftPx = contentPaddingLeftPx.toFloat(),
@@ -220,10 +229,10 @@ object LegacyReaderPageDecorationFactory : KoinComponent {
                 fontPath = tipFontPath(
                     if (ReadBookConfig.applyHeaderStyle) ReadBookConfig.headerFont else ReadBookConfig.footerFont
                 ),
-                paddingLeftPx = ReadBookConfig.footerPaddingLeft.dpToPx() + contentPaddingLeftPx.toFloat(),
-                paddingTopPx = ReadBookConfig.footerPaddingTop.dpToPx().toFloat(),
-                paddingRightPx = ReadBookConfig.footerPaddingRight.dpToPx() + contentPaddingRightPx.toFloat(),
-                paddingBottomPx = ReadBookConfig.footerPaddingBottom.dpToPx() + contentPaddingBottomPx.toFloat(),
+                paddingLeftPx = footerPadding.left.dpToPx() + contentPaddingLeftPx.toFloat(),
+                paddingTopPx = footerPadding.top.dpToPx().toFloat(),
+                paddingRightPx = footerPadding.right.dpToPx() + contentPaddingRightPx.toFloat(),
+                paddingBottomPx = footerPadding.bottom.dpToPx() + contentPaddingBottomPx.toFloat(),
                 dividerColorArgb = dividerColor.takeIf { ReadBookConfig.showFooterLine },
                 fontFamily = tipFontFamily(),
                 insetLeftPx = contentPaddingLeftPx.toFloat(),

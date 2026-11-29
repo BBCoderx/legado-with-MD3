@@ -11,6 +11,7 @@ import io.legado.app.data.entities.HighlightRule
 import io.legado.app.data.repository.ReadStyleConfigStore
 import io.legado.app.domain.gateway.ReadSettingsGateway
 import io.legado.app.domain.model.settings.ReadSettings
+import io.legado.app.domain.model.settings.ReadPadding
 import io.legado.app.model.ReadSessionState
 import io.legado.app.utils.GSON
 import io.legado.app.utils.fromJsonObject
@@ -378,6 +379,36 @@ object ReadBookConfig {
     val spreadGutter: Int?
         get() = config.spreadGutter
 
+    /** 双页（双栏）那套正文边距的原始串；null = 没设过，沿用单栏那套。 */
+    val spreadPaddingRaw: String?
+        get() = config.spreadPadding
+
+    val spreadHeaderPaddingRaw: String?
+        get() = config.spreadHeaderPadding
+
+    val spreadFooterPaddingRaw: String?
+        get() = config.spreadFooterPadding
+
+    /** 单栏（竖屏）那套正文边距。 */
+    val bodyPadding: ReadPadding
+        get() = ReadPadding(paddingLeft, paddingTop, paddingRight, paddingBottom)
+
+    val headerPadding: ReadPadding
+        get() = ReadPadding(headerPaddingLeft, headerPaddingTop, headerPaddingRight, headerPaddingBottom)
+
+    val footerPadding: ReadPadding
+        get() = ReadPadding(footerPaddingLeft, footerPaddingTop, footerPaddingRight, footerPaddingBottom)
+
+    /** 正文边距：双栏（横屏双页）且设过双页那套时用双页的，否则用单栏的。 */
+    fun bodyPaddingFor(columnCount: Int): ReadPadding =
+        paddingForSpread(columnCount, config.spreadPadding, bodyPadding)
+
+    fun headerPaddingFor(columnCount: Int): ReadPadding =
+        paddingForSpread(columnCount, config.spreadHeaderPadding, headerPadding)
+
+    fun footerPaddingFor(columnCount: Int): ReadPadding =
+        paddingForSpread(columnCount, config.spreadFooterPadding, footerPadding)
+
     val paddingTop: Int
         get() = config.paddingTop
 
@@ -521,6 +552,9 @@ object ReadBookConfig {
             paddingLeft = shareConfig.paddingLeft,
             paddingRight = shareConfig.paddingRight,
             spreadGutter = shareConfig.spreadGutter,
+            spreadPadding = shareConfig.spreadPadding,
+            spreadHeaderPadding = shareConfig.spreadHeaderPadding,
+            spreadFooterPadding = shareConfig.spreadFooterPadding,
             paddingTop = shareConfig.paddingTop,
             headerPaddingBottom = shareConfig.headerPaddingBottom,
             headerPaddingLeft = shareConfig.headerPaddingLeft,
@@ -566,6 +600,12 @@ object ReadBookConfig {
             bgAlpha = shareConfig.bgAlpha
         )
     }
+
+    private fun paddingForSpread(
+        columnCount: Int,
+        raw: String?,
+        single: ReadPadding,
+    ): ReadPadding = if (columnCount >= 2) ReadPadding.decode(raw) ?: single else single
 
     @Keep
     data class Config(
@@ -654,6 +694,17 @@ object ReadBookConfig {
          * （那会把中缝静默压成 0），与 [titleSizeRelative] 同一口径。
          */
         val spreadGutter: Int? = null,
+        /**
+         * 双页（横屏双栏）模式下的正文边距，格式 `left,top,right,bottom`（dp）。
+         * null = 沿用单栏那套（[paddingLeft] 等），保证老配置升级后排版不变。
+         *
+         * 可空同理：[ReadBookConfig.Config] 是 Gson 反序列化的，缺字段得 null 而不是空串。
+         */
+        val spreadPadding: String? = null,
+        /** 双页模式下的页眉边距，格式同上；null = 沿用单栏那套。 */
+        val spreadHeaderPadding: String? = null,
+        /** 双页模式下的页脚边距，格式同上；null = 沿用单栏那套。 */
+        val spreadFooterPadding: String? = null,
         val paddingTop: Int = 6,
         val headerPaddingBottom: Int = 0,
         val headerPaddingLeft: Int = 16,

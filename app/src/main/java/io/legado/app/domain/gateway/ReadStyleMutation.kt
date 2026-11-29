@@ -82,6 +82,9 @@ enum class ReadStyleBooleanKey {
 enum class ReadStyleStringKey {
     TextFont,
     ParagraphIndent,
+    SpreadPadding,
+    SpreadHeaderPadding,
+    SpreadFooterPadding,
     TitleFont,
     TitleSegFlag,
     HeaderFont,

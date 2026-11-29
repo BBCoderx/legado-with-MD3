@@ -241,7 +241,10 @@ class ReadConfigUpdateDelegate(
             is ConfigUpdate.PaddingBottom,
             is ConfigUpdate.PaddingLeft,
             is ConfigUpdate.PaddingRight,
-            is ConfigUpdate.SpreadGutter -> Unit
+            is ConfigUpdate.SpreadGutter,
+            is ConfigUpdate.SpreadPadding,
+            is ConfigUpdate.SpreadHeaderPadding,
+            is ConfigUpdate.SpreadFooterPadding -> Unit
 
             // --- Header padding ---
             is ConfigUpdate.HeaderPaddingTop,
@@ -894,6 +897,12 @@ class ReadConfigUpdateDelegate(
         is ConfigUpdate.PaddingLeft -> intMutation(ReadStyleIntKey.PaddingLeft, value)
         is ConfigUpdate.PaddingRight -> intMutation(ReadStyleIntKey.PaddingRight, value)
         is ConfigUpdate.SpreadGutter -> intMutation(ReadStyleIntKey.SpreadGutter, value)
+        is ConfigUpdate.SpreadPadding ->
+            stringMutation(ReadStyleStringKey.SpreadPadding, value)
+        is ConfigUpdate.SpreadHeaderPadding ->
+            stringMutation(ReadStyleStringKey.SpreadHeaderPadding, value)
+        is ConfigUpdate.SpreadFooterPadding ->
+            stringMutation(ReadStyleStringKey.SpreadFooterPadding, value)
         is ConfigUpdate.HeaderPaddingTop -> intMutation(ReadStyleIntKey.HeaderPaddingTop, value)
         is ConfigUpdate.HeaderPaddingBottom ->
             intMutation(ReadStyleIntKey.HeaderPaddingBottom, value)

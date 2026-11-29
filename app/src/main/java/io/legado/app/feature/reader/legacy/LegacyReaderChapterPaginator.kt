@@ -142,8 +142,12 @@ object LegacyReaderChapterPaginator {
         titleMode: Int = ReadBookConfig.titleMode,
         paragraphIndent: String = ReadBookConfig.paragraphIndent,
         textFullJustify: Boolean = ReadBookConfig.textFullJustify,
-        headerExtentPx: Float = LegacyReaderPageDecorationFactory.headerExtentPx(),
-        footerExtentPx: Float = LegacyReaderPageDecorationFactory.footerExtentPx(),
+        headerExtentPx: Float = LegacyReaderPageDecorationFactory.headerExtentPx(
+            paginationStyle.columnCount(viewportWidthPx, viewportHeightPx)
+        ),
+        footerExtentPx: Float = LegacyReaderPageDecorationFactory.footerExtentPx(
+            paginationStyle.columnCount(viewportWidthPx, viewportHeightPx)
+        ),
     ): LegacyReaderChapterPaginationResult {
         if (viewportWidthPx <= 0 || viewportHeightPx <= 0) {
             return LegacyReaderChapterPaginationResult.Unsupported("viewport")

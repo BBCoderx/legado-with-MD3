@@ -434,6 +434,12 @@ class ReadBookStyleConfigRepository(
         when (key) {
             ReadStyleStringKey.TextFont -> mutateEffective { it.copy(textFont = value) }
             ReadStyleStringKey.ParagraphIndent -> mutateEffective { it.copy(paragraphIndent = value) }
+            ReadStyleStringKey.SpreadPadding ->
+                mutateEffective { it.copy(spreadPadding = value.ifBlank { null }) }
+            ReadStyleStringKey.SpreadHeaderPadding ->
+                mutateEffective { it.copy(spreadHeaderPadding = value.ifBlank { null }) }
+            ReadStyleStringKey.SpreadFooterPadding ->
+                mutateEffective { it.copy(spreadFooterPadding = value.ifBlank { null }) }
             ReadStyleStringKey.TitleFont -> mutateEffective { it.copy(titleFont = value) }
             ReadStyleStringKey.TitleSegFlag -> mutateEffective { it.copy(titleSegFlag = value) }
             ReadStyleStringKey.HeaderFont -> mutateEffective { it.copy(headerFont = value) }

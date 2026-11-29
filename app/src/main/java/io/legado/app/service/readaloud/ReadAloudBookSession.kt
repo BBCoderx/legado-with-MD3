@@ -115,8 +115,10 @@ class ReadAloudBookSession : KoinComponent {
             environment = ReadBook.paginationEnvironment ?: current.environment,
             titleMode = ReadBookConfig.titleMode, paragraphIndent = ReadBookConfig.paragraphIndent,
             textFullJustify = ReadBookConfig.textFullJustify, styleName = ReadBookConfig.durConfig.name,
-            headerExtentPx = LegacyReaderPageDecorationFactory.headerExtentPx(),
-            footerExtentPx = LegacyReaderPageDecorationFactory.footerExtentPx())
+            headerExtentPx = LegacyReaderPageDecorationFactory.headerExtentPx(
+                ReadBook.paginationColumnCount),
+            footerExtentPx = LegacyReaderPageDecorationFactory.footerExtentPx(
+                ReadBook.paginationColumnCount))
     }
 
     suspend fun prepareChapter(): Snapshot = withContext(Dispatchers.IO) {
@@ -289,8 +291,10 @@ class ReadAloudBookSession : KoinComponent {
                 paragraphIndent = ReadBookConfig.paragraphIndent,
                 textFullJustify = ReadBookConfig.textFullJustify,
                 styleName = ReadBookConfig.durConfig.name,
-                headerExtentPx = LegacyReaderPageDecorationFactory.headerExtentPx(),
-                footerExtentPx = LegacyReaderPageDecorationFactory.footerExtentPx(),
+                headerExtentPx = LegacyReaderPageDecorationFactory.headerExtentPx(
+                    ReadBook.paginationColumnCount),
+                footerExtentPx = LegacyReaderPageDecorationFactory.footerExtentPx(
+                    ReadBook.paginationColumnCount),
             )
         }
     }

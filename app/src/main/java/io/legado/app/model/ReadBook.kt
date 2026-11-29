@@ -175,6 +175,10 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
     private var readerPaginationEnvironment: ReaderPaginationEnvironment? = null
     val paginationEnvironment: ReaderPaginationEnvironment? get() = readerPaginationEnvironment
 
+    /** 当前排版环境的栏数（1 = 单栏 / 2 = 横屏双页）；环境还没发布时按单栏算。 */
+    val paginationColumnCount: Int
+        get() = readerPaginationEnvironment?.let { it.style.columnCount(it.widthPx, it.heightPx) } ?: 1
+
     /** Only the playing book may drive/highlight this reader. */
     val isCurrentBookReadAloud: Boolean
         get() = BaseReadAloudService.isRun && ReadAloud.bookSession.owns(book?.bookUrl)
@@ -413,8 +417,8 @@ object ReadBook : CoroutineScope by MainScope(), KoinComponent {
         ).toInt()
         val contentHeight = (environment.heightPx - style.paddingTopPx - style.paddingBottomPx -
             environment.contentPaddingTopPx - environment.contentPaddingBottomPx -
-            LegacyReaderPageDecorationFactory.headerExtentPx() -
-            LegacyReaderPageDecorationFactory.footerExtentPx()).toInt()
+            LegacyReaderPageDecorationFactory.headerExtentPx(columns) -
+            LegacyReaderPageDecorationFactory.footerExtentPx(columns)).toInt()
         if (contentWidth <= 0 || contentHeight <= 0) return
         val processor = contentProcessor ?: ContentProcessor.get(book)
 

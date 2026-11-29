@@ -805,7 +805,7 @@ class ReadBookController(
             // Width, height, density, or content insets participate in every page's geometry.
             // 它们都在 layout key 的排版环境部分里，环境变化会在分页调度处作废全部章任务。
             updateComposeReaderBackground(widthPx, heightPx)
-            val style = LegacyReaderPaginationStyleFactory.create()
+            val style = LegacyReaderPaginationStyleFactory.create(widthPx, heightPx)
             viewportPaginationStyle = style
             ReadBook.publishReaderPaginationEnvironment(
                 widthPx = widthPx,
@@ -968,6 +968,7 @@ class ReadBookController(
                     contentPaddingTopPx = contentPadding.top,
                     contentPaddingRightPx = contentPadding.right,
                     contentPaddingBottomPx = contentPadding.bottom,
+                    columnCount = ReadBook.paginationColumnCount,
                 ),
                 revision = source.revision xor viewModel.pageTime.hashCode().toLong()
                     xor viewModel.pageBatteryPercent.toLong(),
@@ -1326,7 +1327,8 @@ class ReadBookController(
         ).filterNotNull()
             .distinctBy { it.chapter.index }
             .sortedBy { it.chapter.index }
-        val resolvedPaginationStyle = paginationStyle ?: LegacyReaderPaginationStyleFactory.create()
+        val resolvedPaginationStyle =
+            paginationStyle ?: LegacyReaderPaginationStyleFactory.create(width, height)
         if (!paginationEnvironmentPublished) {
             ReadBook.publishReaderPaginationEnvironment(
                 widthPx = width,
@@ -1354,6 +1356,8 @@ class ReadBookController(
                 clearStreamedReaderChapter(index)
             }
         }
+        // 双页/单栏各有页眉页脚边距，预留高度不同：key 里的 extent 也按本次栏数取。
+        val columns = resolvedPaginationStyle.columnCount(width, height)
         val paginationEnvironmentKey = buildString {
             append('|').append(width).append('x').append(height)
             append('|').append(resolvedPaginationStyle.density)
@@ -1378,8 +1382,8 @@ class ReadBookController(
             append('|').append(ReadBook.book?.getImageStyle())
             append('|').append(resolvedPaginationStyle.paddingLeftPx).append(',').append(resolvedPaginationStyle.paddingTopPx)
             append(',').append(resolvedPaginationStyle.paddingRightPx).append(',').append(resolvedPaginationStyle.paddingBottomPx)
-            append('|').append(LegacyReaderPageDecorationFactory.headerExtentPx())
-            append(',').append(LegacyReaderPageDecorationFactory.footerExtentPx())
+            append('|').append(LegacyReaderPageDecorationFactory.headerExtentPx(columns))
+            append(',').append(LegacyReaderPageDecorationFactory.footerExtentPx(columns))
             append('|').append(resolvedPaginationStyle.lineSpacingExtra)
             append('|').append(resolvedPaginationStyle.titleLineSpacingExtra)
             append('|').append(resolvedPaginationStyle.titleLineSpacingSub)
@@ -2515,7 +2519,10 @@ class ReadBookController(
                     ReadBook.publishReaderPaginationEnvironment(
                         widthPx = viewport.widthPx,
                         heightPx = viewport.heightPx,
-                        style = LegacyReaderPaginationStyleFactory.create(),
+                        style = LegacyReaderPaginationStyleFactory.create(
+                            viewport.widthPx,
+                            viewport.heightPx,
+                        ),
                         contentPaddingLeftPx = viewport.contentPadding.left,
                         contentPaddingTopPx = viewport.contentPadding.top,
                         contentPaddingRightPx = viewport.contentPadding.right,
@@ -3211,16 +3218,18 @@ class ReadBookController(
         chapterTitle: String,
     ): ReaderPage? {
         val viewport = layoutController.viewport.value ?: return null
-        val paginationStyle = LegacyReaderPaginationStyleFactory.create()
+        val paginationStyle =
+            LegacyReaderPaginationStyleFactory.create(viewport.widthPx, viewport.heightPx)
         // 旧 TextPage.format 与正文共用 ChapterProvider 的内容区。系统栏、阅读边距、
         // 页眉页脚都要计入，避免当前页切到提示页时滚动视口突然变大。
         val contentLeft = (viewport.contentPadding.left + paginationStyle.paddingLeftPx).toFloat()
         val contentRight = (viewport.widthPx - viewport.contentPadding.right -
                 paginationStyle.paddingRightPx).toFloat()
+        val columns = paginationStyle.columnCount(viewport.widthPx, viewport.heightPx)
         val contentTop = viewport.contentPadding.top + paginationStyle.paddingTopPx +
-                LegacyReaderPageDecorationFactory.headerExtentPx()
+                LegacyReaderPageDecorationFactory.headerExtentPx(columns)
         val contentBottom = viewport.heightPx - viewport.contentPadding.bottom -
-                paginationStyle.paddingBottomPx - LegacyReaderPageDecorationFactory.footerExtentPx()
+                paginationStyle.paddingBottomPx - LegacyReaderPageDecorationFactory.footerExtentPx(columns)
         val contentWidth = contentRight - contentLeft
         if (contentBottom <= contentTop || contentWidth < 1f) return null
         val lineHeight = paginationStyle.bodyTextHeightPx
@@ -3286,6 +3295,7 @@ class ReadBookController(
                 contentPaddingTopPx = viewport.contentPadding.top,
                 contentPaddingRightPx = viewport.contentPadding.right,
                 contentPaddingBottomPx = viewport.contentPadding.bottom,
+                columnCount = ReadBook.paginationColumnCount,
             ),
         )
     }

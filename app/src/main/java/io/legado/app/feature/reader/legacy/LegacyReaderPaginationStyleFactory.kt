@@ -26,9 +26,16 @@ import splitties.init.appCtx
 object LegacyReaderPaginationStyleFactory : KoinComponent {
     private val readSettings: ReadSettingsGateway by inject()
     private val themeSettings: ThemeSettingsGateway by inject()
-    fun create(): ReaderAndroidPaginationStyle {
+    /**
+     * @param widthPx / [heightPx] 本次视口尺寸：只用来算栏数，好挑「单栏 / 双页」那套页边距。
+     */
+    fun create(widthPx: Int, heightPx: Int): ReaderAndroidPaginationStyle {
         val settings = readSettings.currentSettings
         val isEInkMode = themeSettings.currentSettings.appTheme == "4"
+        val columnMode = ReaderColumnMode.fromPreference(settings.doubleHorizontalPage)
+        val isScroll = ReadBook.pageAnim() == 3
+        val columnCount = columnMode.columnCount(widthPx, heightPx, appCtx.isPad, isScroll)
+        val bodyPadding = ReadBookConfig.bodyPaddingFor(columnCount)
         val bodyStyle = ReaderTextStyle(
             colorArgb = ReadBookConfig.textColor,
             fontSizePx = ReadBookConfig.textSize.toFloat().spToPx(),
@@ -59,9 +66,9 @@ object LegacyReaderPaginationStyleFactory : KoinComponent {
         val titlePaint = ReaderAndroidPaintFactory.createTextPaint(titleStyle).apply { this.letterSpacing = letterSpacing }
         return ReaderAndroidPaginationStyle(
             density = appCtx.resources.displayMetrics.density,
-            columnMode = ReaderColumnMode.fromPreference(settings.doubleHorizontalPage),
+            columnMode = columnMode,
             isTablet = appCtx.isPad,
-            isScroll = ReadBook.pageAnim() == 3,
+            isScroll = isScroll,
             textBottomJustify = settings.textBottomJustify,
             pageUnderline = ReadBookConfig.underline
                 .takeIf { it && ReadBook.book?.isImage != true }
@@ -87,10 +94,11 @@ object LegacyReaderPaginationStyleFactory : KoinComponent {
             titleStyle = titleStyle,
             bodyPaint = bodyPaint,
             titlePaint = titlePaint,
-            paddingLeftPx = ReadBookConfig.paddingLeft.dpToPx(),
-            paddingTopPx = ReadBookConfig.paddingTop.dpToPx(),
-            paddingRightPx = ReadBookConfig.paddingRight.dpToPx(),
-            paddingBottomPx = ReadBookConfig.paddingBottom.dpToPx(),
+            // 双页（双栏）与单栏各一套页边距，按本次栏数取；未设双页那套时回落到单栏。
+            paddingLeftPx = bodyPadding.left.dpToPx(),
+            paddingTopPx = bodyPadding.top.dpToPx(),
+            paddingRightPx = bodyPadding.right.dpToPx(),
+            paddingBottomPx = bodyPadding.bottom.dpToPx(),
             bodyTextHeightPx = bodyPaint.textHeight,
             titleTextHeightPx = titlePaint.textHeight,
             bodyBaselineOffsetPx = ReaderAndroidPaintFactory.baselineOffset(bodyPaint),

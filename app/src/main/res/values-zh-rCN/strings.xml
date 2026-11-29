@@ -439,6 +439,9 @@
     <string name="padding_left">左边距</string>
     <string name="padding_right">右边距</string>
     <string name="spread_gutter">双页中缝</string>
+    <string name="padding_target">边距分组</string>
+    <string name="padding_target_single">单页（单栏）</string>
+    <string name="padding_target_spread">双页（双栏）</string>
     <string name="padding_format">上: %1$d  下: %2$d  左: %3$d  右: %4$d</string>
     <string name="body_padding">正文边距</string>
     <string name="title_padding">标题边距</string>
