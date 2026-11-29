@@ -165,10 +165,13 @@ import io.legado.app.feature.reader.core.transition.ReaderTurnDirection
 import io.legado.app.feature.reader.core.transition.ReaderViewportLayerPolicy
 import io.legado.app.feature.reader.core.transition.ioscurl.gesture.CurlTouchKind
 import io.legado.app.feature.reader.core.transition.transforms
+import io.legado.app.feature.reader.legacy.LegacyReaderPageDecorationFactory
 import io.legado.app.feature.reader.platform.ReaderAndroidPaintFactory
 import io.legado.app.feature.reader.platform.ReaderBookmarkBadgeRenderer
 import io.legado.app.feature.reader.platform.ReaderPageDecorationDrawCache
 import io.legado.app.feature.reader.platform.ReaderTextBackgroundLoader
+import io.legado.app.help.config.ReadBookConfig
+import io.legado.app.model.ReadBook
 import io.legado.app.ui.theme.LegadoTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -1852,6 +1855,10 @@ fun ReaderCanvasSurface(
                 )
             }
         }
+        if (transitionMode != ReaderTransitionMode.SCROLL) {
+            // 双页书脊（对称轴）：画在页面之上、按正文栏区间收口，翻页过程中也不跟着纸片走。
+            Canvas(Modifier.fillMaxSize()) { drawSpreadAxisLine() }
+        }
         if (transitionMode != ReaderTransitionMode.SCROLL && autoPageActive) {
             // 自动翻页的"下一页揭示"，对照旧 `AutoPager.onDraw`：
             // `canvasRecorder.recordIfNeeded(readView.nextPage)` 只录一次，之后每帧只有
@@ -2899,6 +2906,31 @@ private class ReaderCurlRenderPaths {
         mirror.values[Matrix.TranslateY] = frame.mirror.translateY
         return this
     }
+}
+
+/**
+ * 双页书脊（对称轴）那条线：整幅中点一条竖线，上下端按正文栏相对页眉页脚的距离收口，
+ * 所以不会穿过页眉页脚。
+ *
+ * 颜色取正文文字色、粗细取正文下划线粗细（[ReadBookConfig.underlineHeight]，至少 1px）；
+ * 单页不画。
+ */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSpreadAxisLine() {
+    val environment = ReadBook.paginationEnvironment ?: return
+    val columns = environment.style.columnCount(environment.widthPx, environment.heightPx)
+    if (columns < 2) return
+    val top = environment.style.paddingTopPx + environment.contentPaddingTopPx +
+            LegacyReaderPageDecorationFactory.headerExtentPx(columns)
+    val bottom = size.height -
+            (environment.style.paddingBottomPx + environment.contentPaddingBottomPx) -
+            LegacyReaderPageDecorationFactory.footerExtentPx(columns)
+    if (bottom <= top) return
+    drawLine(
+        color = Color(ReadBookConfig.textColor),
+        start = Offset(size.width / 2f, top),
+        end = Offset(size.width / 2f, bottom),
+        strokeWidth = ReadBookConfig.underlineHeight.dp.toPx().coerceAtLeast(1f),
+    )
 }
 
 /** 投影随纸片抬起淡入：起手与落定两端自然收干净，不会在第一帧突然出现。 */
