@@ -582,7 +582,13 @@ fun ReaderCanvasSurface(
             return
         }
         val targetCurlX = transition.direction?.let {
-            ReaderCurlTouchPolicy.settledX(it, decision.commit, transition.pageExtentPx)
+            // 双页时收尾必须停在书脊：绘制窗口只有半页，用整幅目标会多滑半幅、从屏幕最左缘飞出。
+            ReaderCurlSpreadPolicy.settledScreenX(
+                it,
+                decision.commit,
+                transition.pageExtentPx,
+                latestPages.current?.columnCount ?: 1,
+            )
         } ?: curlTouchX
         // 速度挡位只换折算基准：提交判定、目标位移与折页几何都不变。
         val baseDurationMillis = latestPageTurnSpeed.baseDurationMillis

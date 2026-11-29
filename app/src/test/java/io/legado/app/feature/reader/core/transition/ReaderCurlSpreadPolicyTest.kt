@@ -86,6 +86,35 @@ class ReaderCurlSpreadPolicyTest {
     }
 
     @Test
+    fun committedSpreadSettlesOnTheSpineNotTheFarEdge() {
+        // 绘制窗口只有半页，收尾目标也必须落在书脊（整幅中点）：纸背到此正好盖住屏幕另一侧，
+        // 换页在它下面完成。沿用 ±整幅会让纸片多滑半幅、从屏幕最左缘飞出。
+        listOf(ReaderTurnDirection.NEXT, ReaderTurnDirection.PREVIOUS).forEach { direction ->
+            assertEquals(
+                500f,
+                ReaderCurlSpreadPolicy.settledScreenX(direction, true, pageWidth, 2),
+                0f,
+            )
+        }
+        // 单栏 / 未提交（纸片弹回）保持旧的整幅收尾，逐帧与改造前一致。
+        assertEquals(
+            -pageWidth,
+            ReaderCurlSpreadPolicy.settledScreenX(ReaderTurnDirection.NEXT, true, pageWidth, 1),
+            0f,
+        )
+        assertEquals(
+            pageWidth,
+            ReaderCurlSpreadPolicy.settledScreenX(ReaderTurnDirection.PREVIOUS, false, pageWidth, 2),
+            0f,
+        )
+        assertEquals(
+            -pageWidth,
+            ReaderCurlSpreadPolicy.settledScreenX(ReaderTurnDirection.PREVIOUS, false, pageWidth, 1),
+            0f,
+        )
+    }
+
+    @Test
     fun columnCountIsClampedToThePaginatorRange() {
         // 分页器只允许 1..2 栏；越界值必须收敛，避免除零或负宽度窗口。
         assertEquals(500f, ReaderCurlSpreadPolicy.sheetWidth(pageWidth, 5), 0f)

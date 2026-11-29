@@ -244,6 +244,28 @@ object ReaderCurlSpreadPolicy {
     ): Float = -halfLeftPx(pageWidthPx, columnCount, half)
 
     /**
+     * 折页收尾的屏幕 x：把 [ReaderCurlTouchPolicy.settledX] 的整幅目标换算进双页窗口。
+     *
+     * 绘制窗口只覆盖翻动的那半页，所以提交后纸片只要走到书脊（窗口 x = 0 / `sheetWidth`）：
+     * 那一刻纸背正好整幅盖住屏幕另一侧，换页在它下面完成。若继续沿用 ±整幅，纸片会多滑
+     * 半幅、从屏幕最左（右）缘飞出，看起来仍像"在整幅边缘翻页"。
+     * 单栏与未提交的收尾保持 [ReaderCurlTouchPolicy.settledX]，两者最终都落在窗口外，画面等价。
+     */
+    fun settledScreenX(
+        direction: ReaderTurnDirection,
+        committed: Boolean,
+        pageWidthPx: Float,
+        columnCount: Int,
+    ): Float {
+        if (!isSpread(columnCount) || !committed) {
+            return ReaderCurlTouchPolicy.settledX(direction, committed, pageWidthPx)
+        }
+        val sheet = sheetWidth(pageWidthPx, columnCount)
+        return sheetLeftPx(pageWidthPx, columnCount, direction) +
+            if (direction == ReaderTurnDirection.NEXT) 0f else sheet
+    }
+
+    /**
      * 纸片抬起程度：0 = 平放（起手与落定两端），1 = 折得最立。
      *
      * 只驱动受光与投影，不参与几何——它取 0 的时候阴影自然收干净，不会影响落定对齐。
