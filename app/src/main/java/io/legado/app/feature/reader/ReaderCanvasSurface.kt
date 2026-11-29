@@ -1855,9 +1855,10 @@ fun ReaderCanvasSurface(
                 )
             }
         }
-        if (transitionMode != ReaderTransitionMode.SCROLL) {
+        if (transitionMode != ReaderTransitionMode.SCROLL && current.columnCount == 2) {
             // 双页书脊（对称轴）：画在页面之上、按正文栏区间收口，翻页过程中也不跟着纸片走。
-            Canvas(Modifier.fillMaxSize()) { drawSpreadAxisLine() }
+            // 换页/装机首帧都会重录这块，别让它只在"排版环境还没发布"的那一帧定型。
+            Canvas(Modifier.fillMaxSize()) { drawSpreadAxisLine(current) }
         }
         if (transitionMode != ReaderTransitionMode.SCROLL && autoPageActive) {
             // 自动翻页的"下一页揭示"，对照旧 `AutoPager.onDraw`：
@@ -2915,12 +2916,13 @@ private class ReaderCurlRenderPaths {
  * 颜色取正文文字色、粗细取正文下划线粗细（[ReadBookConfig.underlineHeight]，至少 1px）；
  * 单页不画。
  */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSpreadAxisLine() {
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSpreadAxisLine(page: ReaderPage) {
+    if (page.columnCount != 2) return
     val environment = ReadBook.paginationEnvironment ?: return
     val columns = environment.style.columnCount(environment.widthPx, environment.heightPx)
     if (columns < 2) return
-    val top = environment.style.paddingTopPx + environment.contentPaddingTopPx +
-            LegacyReaderPageDecorationFactory.headerExtentPx(columns)
+    // 上端直接用这一页的内容区上沿（= 页眉高度 + 正文上边距），与正文起点严格对齐。
+    val top = page.contentTopPx
     val bottom = size.height -
             (environment.style.paddingBottomPx + environment.contentPaddingBottomPx) -
             LegacyReaderPageDecorationFactory.footerExtentPx(columns)
