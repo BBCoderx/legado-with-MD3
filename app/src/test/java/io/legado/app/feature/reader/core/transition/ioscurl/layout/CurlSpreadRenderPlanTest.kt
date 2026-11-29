@@ -31,11 +31,11 @@ class CurlSpreadRenderPlanTest {
         assertEquals(1f, faces[0].uScale, 0f)
         assertEquals(.5f, faces[0].uOffset, 0f)
         assertEquals(CurlRect(800.0, 0.0, 800.0, 1200.0), faces[0].frame)
-        // 纸背：目标窗口左半，镜像取样。
+        // 纸背：目标窗口左半（不是纸面所在的右半），镜像取样 0.5→1.0。
         assertEquals(1, faces[1].texture)
         assertTrue(faces[1].back)
         assertEquals(-1f, faces[1].uScale, 0f)
-        assertEquals(1f, faces[1].uOffset, 0f)
+        assertEquals(.5f, faces[1].uOffset, 0f)
         assertEquals(CurlRect(800.0, 0.0, 800.0, 1200.0), faces[1].frame)
 
         val underlays = CurlSpreadRenderPlan.underlays(layout, spread.width)
@@ -62,7 +62,8 @@ class CurlSpreadRenderPlanTest {
         assertEquals(1, faces[1].texture)
         assertTrue(faces[1].back)
         assertEquals(-1f, faces[1].uScale, 0f)
-        assertEquals(.5f, faces[1].uOffset, 0f)
+        // 后退时纸面在左半，背面取目标窗口的右半，镜像起点 1.0。
+        assertEquals(1f, faces[1].uOffset, 0f)
         assertEquals(CurlRect(0.0, 0.0, 800.0, 1200.0), faces[1].frame)
 
         val underlays = CurlSpreadRenderPlan.underlays(layout, spread.width)

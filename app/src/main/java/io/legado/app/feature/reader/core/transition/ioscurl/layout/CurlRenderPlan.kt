@@ -65,11 +65,16 @@ internal object CurlSpreadRenderPlan {
         return layout.passes.map { pass ->
             val left = pass.frame.x / containerWidth
             val width = pass.frame.width / containerWidth
+            // 纸背印的是「另一侧」那半幅，不是纸面所在位置的半幅：前进时纸面在右半，
+            // 背面却是目标窗口的左半。用 frame 直接取样会把抬起后露出的那半页（右半）
+            // 又画一遍，看起来像背面内容和底下重复。
+            val contentLeft = if (pass.mirrorContent) 1.0 - (left + width) else left
             CurlFaceRenderPlan(
                 frame = pass.frame,
                 texture = texture(pass.source),
                 uScale = if (pass.mirrorContent) -1f else 1f,
-                uOffset = (if (pass.mirrorContent) left + width else left).toFloat(),
+                // 镜像取样从该半幅的右端往左读，所以起点落在 contentLeft + width。
+                uOffset = (if (pass.mirrorContent) contentLeft + width else contentLeft).toFloat(),
                 front = pass.front,
                 back = pass.back,
             )
