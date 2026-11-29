@@ -6,11 +6,13 @@ import android.opengl.EGL14
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.legado.app.feature.reader.core.transition.ioscurl.control.CurlControl
 import io.legado.app.feature.reader.core.transition.ioscurl.layout.CurlLayout
+import io.legado.app.feature.reader.core.transition.ioscurl.layout.CurlUnderlayRenderPlan
 import io.legado.app.feature.reader.core.transition.ioscurl.mesh.CurlMesh
 import io.legado.app.feature.reader.core.transition.ioscurl.mesh.CurlMeshInput
 import io.legado.app.feature.reader.core.transition.ioscurl.model.CurlConfig
 import io.legado.app.feature.reader.core.transition.ioscurl.model.CurlDirection
 import io.legado.app.feature.reader.core.transition.ioscurl.model.CurlKind
+import io.legado.app.feature.reader.core.transition.ioscurl.model.CurlRect
 import io.legado.app.feature.reader.core.transition.ioscurl.model.CurlValues
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -39,9 +41,21 @@ class IosCurlRendererDeviceTest {
                         val texture = if (layout.passes.single().source.nativeValue < 2) 0 else 1
                         val mesh = CurlMesh()
                         fun render(values: CurlValues) {
-                            renderer.render(mesh.build(CurlMeshInput(values, c.width, c.height)),
-                                width.toFloat(), height.toFloat(), texture, 1 - texture,
-                                layout.underlays.map { (if (it.source.nativeValue < 2) 0 else 1) to it.frame })
+                            val frame = mesh.build(CurlMeshInput(values, c.width, c.height))
+                            renderer.render(
+                                listOf(CurlPassGeometry(frame, texture, 1f / frame.width, 0f,
+                                    1f / frame.height, 0.0)),
+                                layout.underlays.map {
+                                    CurlUnderlayRenderPlan(
+                                        if (it.source.nativeValue < 2) 0 else 1,
+                                        CurlRect(0.0, 0.0, 1.0, 1.0),
+                                        it.frame,
+                                    )
+                                },
+                                1 - texture,
+                                width.toFloat(),
+                                height.toFloat(),
+                            )
                             assertEquals(previousContext, EGL14.eglGetCurrentContext())
                         }
                         val begin = CurlControl.begin(c)

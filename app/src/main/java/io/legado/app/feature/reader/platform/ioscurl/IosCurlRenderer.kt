@@ -11,6 +11,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import io.legado.app.feature.reader.core.transition.ioscurl.mesh.*
+import io.legado.app.feature.reader.core.transition.ioscurl.layout.CurlUnderlayRenderPlan
 import io.legado.app.feature.reader.core.transition.ioscurl.model.CurlRect
 
 /** GLES2 raster adapter only: consumes Kotlin mesh packets with the recovered 0/3/12 programs.
@@ -32,7 +33,8 @@ internal class IosCurlRenderer : AutoCloseable {
     private val textureSources = arrayOfNulls<WeakReference<Bitmap>>(2)
     private val textureGenerations = IntArray(2)
     private val matrices = IntArray(3)
-    private val texSizes = IntArray(3)
+    private val texScales = IntArray(3)
+    private val texOffsets = IntArray(3)
     private var vertexBuffer =
         ByteBuffer.allocateDirect(4096 * 40).order(ByteOrder.nativeOrder()).asFloatBuffer()
     private var indexBuffer =
@@ -52,12 +54,11 @@ internal class IosCurlRenderer : AutoCloseable {
 
     private data class PendingFrame(
         val generation: Long,
-        val frame: CurlMeshFrame,
+        val passes: List<CurlPassGeometry>,
+        val underlays: List<CurlUnderlayRenderPlan>,
+        val underTexture: Int,
         val width: Float,
         val height: Float,
-        val turningTexture: Int,
-        val underTexture: Int,
-        val underlays: List<Pair<Int, CurlRect>>,
         val complete: (Throwable?) -> Unit,
     )
 
@@ -132,8 +133,9 @@ internal class IosCurlRenderer : AutoCloseable {
                         )
                         check(status[0] != 0) { GLES20.glGetProgramInfoLog(program) }
                         matrices[index] =
-                            GLES20.glGetUniformLocation(program, "vertex_matrix"); texSizes[index] =
-                            GLES20.glGetUniformLocation(program, "texmat0")
+                            GLES20.glGetUniformLocation(program, "vertex_matrix"); texScales[index] =
+                            GLES20.glGetUniformLocation(program, "texmat0"); texOffsets[index] =
+                            GLES20.glGetUniformLocation(program, "texmat1")
                         GLES20.glUseProgram(program); GLES20.glUniform1i(
                             GLES20.glGetUniformLocation(
                                 program,
@@ -246,16 +248,15 @@ internal class IosCurlRenderer : AutoCloseable {
      * invoke completion. Completion runs on the worker, after restoring its previous EGL context.
      */
     fun renderAsync(
-        frame: CurlMeshFrame,
+        passes: List<CurlPassGeometry>,
+        underlays: List<CurlUnderlayRenderPlan>,
+        underTexture: Int,
         logicalWidth: Float,
         logicalHeight: Float,
-        turningTexture: Int,
-        underTexture: Int,
-        underlays: List<Pair<Int, CurlRect>>,
         complete: (Throwable?) -> Unit,
     ) {
-        val request = PendingFrame(generation.get(), frame, logicalWidth, logicalHeight,
-            turningTexture, underTexture, underlays.toList(), complete)
+        val request = PendingFrame(generation.get(), passes.toList(), underlays.toList(),
+            underTexture, logicalWidth, logicalHeight, complete)
         synchronized(queueLock) {
             if (closed.get()) return
             pending = request
@@ -287,8 +288,8 @@ internal class IosCurlRenderer : AutoCloseable {
         val failure = run {
             if (closed.get() || request.generation != generation.get() || !hasWindow) return
             try {
-                render(request.frame, request.width, request.height, request.turningTexture,
-                    request.underTexture, request.underlays)
+                render(request.passes, request.underlays, request.underTexture,
+                    request.width, request.height)
                 null
             } catch (error: RuntimeException) {
                 error
@@ -306,12 +307,11 @@ internal class IosCurlRenderer : AutoCloseable {
     }
 
     fun render(
-        frame: CurlMeshFrame,
-        logicalWidth: Float,
-        logicalHeight: Float,
-        turningTexture: Int,
+        passes: List<CurlPassGeometry>,
+        underlays: List<CurlUnderlayRenderPlan>,
         underTexture: Int,
-        underlays: List<Pair<Int, CurlRect>>
+        logicalWidth: Float,
+        logicalHeight: Float
     ) = onWorker {
         val window = windowSurface
         val drawToWindow = window != EGL14.EGL_NO_SURFACE
@@ -325,26 +325,23 @@ internal class IosCurlRenderer : AutoCloseable {
             0f,
             0f
         ); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-            matrix.fill(0f); matrix[0] = 2f / logicalWidth; matrix[5] =
-            -2f / logicalHeight; matrix[10] = 1f; matrix[12] = -1f; matrix[13] = 1f; matrix[15] = 1f
+            // 输出面永远是整页：纸面自身可能只有半幅，越出的部分由整屏视口承接。
+            project(logicalWidth, logicalHeight, 0.0)
             if (underlays.isEmpty()) flat(
                 underTexture,
-                CurlRect(0.0, 0.0, logicalWidth.toDouble(), logicalHeight.toDouble()),
-                frame.width.toFloat(),
-                frame.height.toFloat()
+                FULL_TEXTURE,
+                CurlRect(0.0, 0.0, logicalWidth.toDouble(), logicalHeight.toDouble())
             )
-            else for ((texture, rect) in underlays) flat(
-                texture,
-                rect,
-                frame.width.toFloat(),
-                frame.height.toFloat()
+            else for (underlay in underlays) flat(
+                underlay.texture,
+                underlay.source,
+                underlay.frame
             )
-            for (batch in frame.batches) draw(
-                batch,
-                turningTexture,
-                frame.width.toFloat(),
-                frame.height.toFloat()
-            )
+            // 每个 pass 就是一片纸面：自己的快照、自己的半幅取样、自己的输出位移。
+            for (pass in passes) {
+                project(logicalWidth, logicalHeight, pass.originX)
+                for (batch in pass.mesh.batches) draw(batch, pass.texture, pass)
+            }
             if (drawToWindow) {
                 checkGl("window rasterization")
                 check(EGL14.eglSwapBuffers(display, window)) { "Curl window presentation failed" }
@@ -362,6 +359,17 @@ internal class IosCurlRenderer : AutoCloseable {
             )
             checkGl("page rasterization"); buffer.position(0); bitmap.copyPixelsFromBuffer(buffer)
         }
+    }
+
+    /** Orthographic logical→NDC projection with an optional horizontal placement of the face. */
+    private fun project(logicalWidth: Float, logicalHeight: Float, originX: Double) {
+        matrix.fill(0f)
+        matrix[0] = 2f / logicalWidth
+        matrix[5] = -2f / logicalHeight
+        matrix[10] = 1f
+        matrix[12] = -1f + 2f * originX.toFloat() / logicalWidth
+        matrix[13] = 1f
+        matrix[15] = 1f
     }
 
     private fun bindBitmapFramebuffer(bitmap: Bitmap) {
@@ -388,22 +396,30 @@ internal class IosCurlRenderer : AutoCloseable {
         bitmapTargetHeight = bitmap.height
     }
 
-    private fun flat(texture: Int, r: CurlRect, tw: Float, th: Float) {
-        val x = r.x.toFloat();
-        val y = r.y.toFloat();
-        val w = r.width.toFloat();
-        val h = r.height.toFloat()
+    /**
+     * 平铺一层整页或半页底图。source 是归一化取材矩形，frame 是逻辑目标矩形，
+     * 两者分离后双页的两层半幅底图才能各取各的半张快照。
+     */
+    private fun flat(texture: Int, source: CurlRect, frame: CurlRect) {
+        val x = frame.x.toFloat();
+        val y = frame.y.toFloat();
+        val w = frame.width.toFloat();
+        val h = frame.height.toFloat()
+        val left = source.x.toFloat();
+        val top = source.y.toFloat();
+        val right = (source.x + source.width).toFloat()
+        val bottom = (source.y + source.height).toFloat()
         vertexBuffer.clear(); for (p in arrayOf(
-            floatArrayOf(x, y, 0f, 0f),
-            floatArrayOf(x, y + h, 0f, th),
-            floatArrayOf(x + w, y, tw, 0f),
-            floatArrayOf(x + w, y + h, tw, th)
+            floatArrayOf(x, y, left, top),
+            floatArrayOf(x, y + h, left, bottom),
+            floatArrayOf(x + w, y, right, top),
+            floatArrayOf(x + w, y + h, right, bottom)
         ))
             vertexBuffer.put(floatArrayOf(p[0], p[1], 0f, 1f, p[2], p[3], 1f, 1f, 1f, 1f))
-        bind(1, texture, tw, th, false); GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        bind(1, texture, 1f, 0f, 1f, false); GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
 
-    private fun draw(batch: CurlDrawBatch, texture: Int, tw: Float, th: Float) {
+    private fun draw(batch: CurlDrawBatch, texture: Int, pass: CurlPassGeometry) {
         if (vertexBuffer.capacity() < batch.vertexCount * 10) vertexBuffer =
             ByteBuffer.allocateDirect(batch.vertexCount * 40).order(ByteOrder.nativeOrder())
                 .asFloatBuffer()
@@ -422,7 +438,7 @@ internal class IosCurlRenderer : AutoCloseable {
         bind(
             when (batch.mode) {
                 0 -> 0; 3 -> 1; 12 -> 2; else -> error("Unknown curl shader ${batch.mode}")
-            }, texture, tw, th, batch.blendEnabled
+            }, texture, pass.uScale, pass.uOffset, pass.vScale, batch.blendEnabled
         )
         val primitive = when (batch.primitive) {
             0 -> GLES20.GL_POINTS; 1 -> GLES20.GL_LINES; 2 -> GLES20.GL_TRIANGLE_STRIP; 3 -> GLES20.GL_TRIANGLES; 4 -> GLES20.GL_TRIANGLE_FAN; else -> error(
@@ -444,14 +460,22 @@ internal class IosCurlRenderer : AutoCloseable {
         }
     }
 
-    private fun bind(program: Int, texture: Int, tw: Float, th: Float, blend: Boolean) {
+    private fun bind(
+        program: Int,
+        texture: Int,
+        uScale: Float,
+        uOffset: Float,
+        vScale: Float,
+        blend: Boolean
+    ) {
         GLES20.glUseProgram(programs[program]); GLES20.glUniformMatrix4fv(
             matrices[program],
             1,
             false,
             matrix,
             0
-        ); GLES20.glUniform2f(texSizes[program], 1f / tw, 1f / th)
+        ); GLES20.glUniform2f(texScales[program], uScale, vScale)
+        GLES20.glUniform2f(texOffsets[program], uOffset, 0f)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(
             GLES20.GL_TEXTURE_2D,
             textures[texture]
@@ -588,11 +612,13 @@ internal class IosCurlRenderer : AutoCloseable {
     }
 
     private companion object {
+        /** 整张纹理的归一化取材矩形。 */
+        val FULL_TEXTURE = CurlRect(0.0, 0.0, 1.0, 1.0)
         val sharedDisplay by lazy {
             EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
                 .also { check(EGL14.eglInitialize(it, IntArray(2), 0, IntArray(2), 0)) }
         }
         const val VERTEX =
-            "attribute highp vec4 position;attribute highp vec2 texcoord;attribute lowp vec4 color;uniform highp mat4 vertex_matrix;uniform highp vec2 texmat0;varying highp vec2 uv;varying lowp vec4 tint;void main(){gl_Position=vertex_matrix*position;uv=texcoord*texmat0;tint=color;}"
+            "attribute highp vec4 position;attribute highp vec2 texcoord;attribute lowp vec4 color;uniform highp mat4 vertex_matrix;uniform highp vec2 texmat0;uniform highp vec2 texmat1;varying highp vec2 uv;varying lowp vec4 tint;void main(){gl_Position=vertex_matrix*position;uv=texcoord*texmat0+texmat1;tint=color;}"
     }
 }

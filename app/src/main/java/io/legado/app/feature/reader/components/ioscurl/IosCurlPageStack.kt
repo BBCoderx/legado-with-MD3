@@ -36,16 +36,20 @@ import io.legado.app.feature.reader.PageSnapshotKey
 import io.legado.app.feature.reader.PageSnapshotLayer
 import io.legado.app.feature.reader.drawPageSnapshot
 import io.legado.app.feature.reader.core.transition.ioscurl.layout.CurlLayout
+import io.legado.app.feature.reader.core.transition.ioscurl.layout.CurlSpreadRenderPlan
+import io.legado.app.feature.reader.core.transition.ioscurl.layout.CurlUnderlayRenderPlan
 import io.legado.app.feature.reader.core.transition.ioscurl.control.CurlControl
 import io.legado.app.feature.reader.core.transition.ioscurl.mesh.CurlColor
 import io.legado.app.feature.reader.core.transition.ioscurl.mesh.CurlMaterial
 import io.legado.app.feature.reader.core.transition.ioscurl.mesh.CurlMesh
 import io.legado.app.feature.reader.core.transition.ioscurl.mesh.CurlMeshInput
 import io.legado.app.feature.reader.core.transition.ioscurl.model.CurlConfig
+import io.legado.app.feature.reader.core.transition.ioscurl.model.CurlRect
 import io.legado.app.feature.reader.core.transition.ioscurl.model.CurlValues
 import io.legado.app.feature.reader.core.model.ReaderPage
 import io.legado.app.feature.reader.core.model.ReaderPageWindow
 import io.legado.app.feature.reader.core.transition.ReaderTurnDirection
+import io.legado.app.feature.reader.platform.ioscurl.CurlPassGeometry
 import io.legado.app.feature.reader.platform.ioscurl.IosCurlRenderer
 import io.legado.app.feature.reader.platform.ioscurl.IosCurlCanvasRenderer
 import kotlin.math.roundToInt
@@ -76,6 +80,10 @@ internal fun IosCurlPageStack(
     val graphics = remember { IosCurlGraphics() }
     val currentGraphics = rememberUpdatedState(graphics)
     DisposableEffect(graphics) { onDispose { graphics.close() } }
+    // 双页翻页的几何由控制层的中缝绑定决定，而 `turn.begin` 是手势/点击直接调的，拿不到页窗口；
+    // 这里在每次组合后把当前栏数推给 turn。栏数只在重新分页时变化，不会在拖动过程中改。
+    val columns = current.columnCount
+    SideEffect { turn.updateColumnCount(columns) }
     if (direction == null) {
         pageContent(current)
         return
@@ -303,25 +311,83 @@ internal class IosCurlGraphics : AutoCloseable {
         }
         try {
             val layout = CurlLayout.build(config)
-            val texture = if (layout.passes.single().source.nativeValue < 2) 0 else 1
-            val material = CurlMaterial().copy(
-                // 纸背用页底色但不透明：半透明会把下面的文字透出来。
-                back = CurlColor(background.red.toDouble(), background.green.toDouble(),
-                    background.blue.toDouble(), 1.0),
-                shadow = CurlColor(0.0, 0.0, 0.0, .55),
-            )
+            val opaque = background.alpha == 1f
+            val spread = config.binding.middle
+            // 双页纸背改画邻组另一半页：页面快照本身不透明，纸背那层平色和受光灰都必须让位，
+            // 否则会把内容整片盖住。单页仍沿用"不透明页底色"的纸面。页面底色本身带透明度时
+            // 退回不透明的空白纸背，避免半透明页透出下层。
+            val sheetBack = spread && opaque
+            val material = if (sheetBack) {
+                CurlMaterial(
+                    back = CurlColor(0.0, 0.0, 0.0, 0.0),
+                    backShade = CurlColor(0.7, 0.7, 0.7, 0.0),
+                    shadow = CurlColor(0.0, 0.0, 0.0, .55),
+                )
+            } else {
+                CurlMaterial(
+                    // 纸背用页底色且不透明：半透明会把下面的文字透出来。
+                    back = CurlColor(background.red.toDouble(), background.green.toDouble(),
+                        background.blue.toDouble(), 1.0),
+                    shadow = CurlColor(0.0, 0.0, 0.0, .55),
+                )
+            }
             val scale = (outputRect.width() / config.width).coerceIn(.1, 4.0)
-            val frame = mesh.build(CurlMeshInput(values, config.width, config.height,
-                scale, material = material), coalesceTriangleStrips = true)
-            val underlays = layout.underlays.map { (if (it.source.nativeValue < 2) 0 else 1) to it.frame }
+            val passes: List<CurlPassGeometry>
+            val underlays: List<CurlUnderlayRenderPlan>
+            val underTexture: Int
+            if (spread) {
+                // 双页：一"页"是摊开的整幅，书脊在 width/2。CurlLayout 的中缝布局给出正面、
+                // 纸背两片面与两层半幅底页；每片面用半幅尺寸建网格，绘制时再平移到自己的
+                // 半幅窗口，纸片折过书脊的部分因此能落到屏幕另一半。
+                val faces = CurlSpreadRenderPlan.faces(layout, config.width)
+                passes = faces.map { face ->
+                    val faceMesh = mesh.build(CurlMeshInput(values, face.frame.width,
+                        face.frame.height, scale, material = material,
+                        frontEnabled = face.front, backEnabled = face.back),
+                        coalesceTriangleStrips = true)
+                    CurlPassGeometry(
+                        mesh = faceMesh,
+                        texture = face.texture,
+                        // 半幅纸面占整幅纹理的一半：网格 u 每前进一个半幅，纹理 u 前进 0.5。
+                        uScale = face.uScale / outputRect.width(),
+                        uOffset = face.uOffset,
+                        vScale = 1f / faceMesh.height,
+                        originX = face.frame.x,
+                    )
+                }
+                underlays = CurlSpreadRenderPlan.underlays(layout, config.width)
+                underTexture = 0
+            } else {
+                // 单页：整幅建网格、整张纹理、无输出位移。取样比例仍按网格帧宽高归一化，
+                // 与改造前逐帧一致。
+                val texture = CurlSpreadRenderPlan.texture(layout.passes.single().source)
+                val frame = mesh.build(CurlMeshInput(values, config.width, config.height,
+                    scale, material = material), coalesceTriangleStrips = true)
+                passes = listOf(CurlPassGeometry(
+                    mesh = frame,
+                    texture = texture,
+                    uScale = 1f / frame.width,
+                    uOffset = 0f,
+                    vScale = 1f / frame.height,
+                    originX = 0.0,
+                ))
+                underlays = layout.underlays.map {
+                    CurlUnderlayRenderPlan(
+                        texture = CurlSpreadRenderPlan.texture(it.source),
+                        source = CurlRect(0.0, 0.0, 1.0, 1.0),
+                        frame = it.frame,
+                    )
+                }
+                underTexture = 1 - texture
+            }
             val native = canvasRenderer
             if (Build.VERSION.SDK_INT >= 34 && native != null) {
                 if (canvas.isHardwareAccelerated && native.canDraw(config.width, config.height,
-                        underlays, background.alpha == 1f)) {
+                        underlays, opaque)) {
                     try {
                         // ReaderPageCanvas records a full background before its content.
-                        native.draw(canvas, frame, config.width, config.height, texture,
-                            1 - texture, underlays, opaquePageBackground = background.alpha == 1f)
+                        native.draw(canvas, passes, underlays, underTexture, config.width,
+                            config.height, opaquePageBackground = opaque)
                         return true
                     } catch (error: RuntimeException) {
                         unavailableCanvas(error)
@@ -339,8 +405,8 @@ internal class IosCurlGraphics : AutoCloseable {
             val bitmap = output ?: return false
             if (direct) {
                 val generation = windowGeneration
-                renderer.renderAsync(frame, config.width.toFloat(), config.height.toFloat(), texture,
-                    1 - texture, underlays) { error ->
+                renderer.renderAsync(passes, underlays, underTexture,
+                    config.width.toFloat(), config.height.toFloat()) { error ->
                     if (error != null) main.post {
                         if (generation == windowGeneration && this.renderer === renderer) {
                             unavailableWindow(error)
@@ -353,8 +419,8 @@ internal class IosCurlGraphics : AutoCloseable {
                 // Keep the snapshot above the window until its first buffer is latched.
                 return windowPresented
             }
-            renderer.render(frame, config.width.toFloat(), config.height.toFloat(), texture,
-                1 - texture, underlays)
+            renderer.render(passes, underlays, underTexture,
+                config.width.toFloat(), config.height.toFloat())
             val saved = canvas.save()
             try {
                 canvas.translate(0f, outputRect.height())

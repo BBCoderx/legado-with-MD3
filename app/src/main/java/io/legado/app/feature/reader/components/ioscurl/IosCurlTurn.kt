@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import io.legado.app.feature.reader.core.transition.ReaderPageTurnSpeed
+import io.legado.app.feature.reader.core.transition.ReaderCurlSpreadPolicy
 import io.legado.app.feature.reader.core.transition.ioscurl.control.CurlControl
 import io.legado.app.feature.reader.core.transition.ioscurl.control.CurlTiming
 import io.legado.app.feature.reader.core.transition.ioscurl.gesture.CurlPan
@@ -41,11 +42,20 @@ internal class IosCurlTurn {
     private var elapsed = 0.0
     private var beginDurationSeconds = 0.0
     private var renderReady = false
+    /**
+     * 当前分页栏数，由 `IosCurlPageStack` 在组合后推送：手势入口（`begin`/`down`）只拿到整页
+     * 尺寸，拿不到页窗口。2 = 双页整幅，翻页改走中缝绑定。默认 1 保持单页行为不变。
+     */
+    private var columnCount = 1
 
     val recognizedDirection: ReaderTurnDirection?
         get() = sample?.takeIf { it.commandBegin }?.let {
             if (it.beginDirection == 0) ReaderTurnDirection.NEXT else ReaderTurnDirection.PREVIOUS
         }
+
+    fun updateColumnCount(columns: Int) {
+        columnCount = columns
+    }
 
     fun down(
         width: Int,
@@ -86,11 +96,16 @@ internal class IosCurlTurn {
         this.density = density.toDouble()
         this.automatic = automatic
         renderReady = false
+        // 双页时一"页"是摊开的整幅：改用中缝绑定（正面=被翻起的半页，纸背=邻组另一半），
+        // CurlControl 的 travel / 参考点 / 端点 / 半径都按半幅算，触点仍用整幅坐标，
+        // 因此不需要在两个方向间换算 x。配置宽度保持整幅，单页行为逐帧不变。
+        val spread = ReaderCurlSpreadPolicy.isSpread(columnCount)
         val c = CurlConfig(width / this.density, height / this.density,
             if (automatic) CurlPoint(0.0, 0.0) else sample?.location ?: CurlPoint(0.0, 0.0),
-            CurlBinding.Left,
+            if (spread) CurlBinding.MiddleHorizontal else CurlBinding.Left,
             if (direction == ReaderTurnDirection.NEXT) CurlDirection.Forward else CurlDirection.Reverse,
-            if (automatic) CurlKind.Automatic else CurlKind.Manual)
+            if (automatic) CurlKind.Automatic else CurlKind.Manual,
+            doubleSided = spread)
         config = c
         val begin = CurlControl.begin(c)
         beginDurationSeconds = scaledDuration(begin.durationSeconds, speed)
