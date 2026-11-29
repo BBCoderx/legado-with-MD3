@@ -305,8 +305,9 @@ internal class IosCurlGraphics : AutoCloseable {
             val layout = CurlLayout.build(config)
             val texture = if (layout.passes.single().source.nativeValue < 2) 0 else 1
             val material = CurlMaterial().copy(
+                // 纸背用页底色但不透明：半透明会把下面的文字透出来。
                 back = CurlColor(background.red.toDouble(), background.green.toDouble(),
-                    background.blue.toDouble(), .8),
+                    background.blue.toDouble(), 1.0),
                 shadow = CurlColor(0.0, 0.0, 0.0, .55),
             )
             val scale = (outputRect.width() / config.width).coerceIn(.1, 4.0)

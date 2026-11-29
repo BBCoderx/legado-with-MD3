@@ -22,7 +22,8 @@ data class CurlColor(val red: Double, val green: Double, val blue: Double, val a
  */
 data class CurlMaterial(
     val front: CurlColor = CurlColor(1.0, 1.0, 1.0, 1.0),
-    val back: CurlColor = CurlColor(244.0 / 255, 244.0 / 255, 244.0 / 255, 0.8),
+    // 纸背必须完全不透明：0.8 会让翻起的那一页透出下面的文字。
+    val back: CurlColor = CurlColor(244.0 / 255, 244.0 / 255, 244.0 / 255, 1.0),
     val backShade: CurlColor = CurlColor(0.7, 0.7, 0.7, 1.0),
     val shadow: CurlColor = CurlColor(0.15, 0.15, 0.15, 1.0),
 )
